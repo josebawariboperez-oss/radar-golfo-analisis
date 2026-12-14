@@ -4,8 +4,8 @@
 
 dias_atras: 3                 # ignora noticias más antiguas que esto
 max_por_feed: 20              # entradas como máximo por cada búsqueda y ejecución
-max_urls_por_ejecucion: 100   # tope de enlaces de Google News a resolver por ejecución
 umbral_alerta: 4              # importancia (1-5) a partir de la cual llega una alerta al móvil
+importancia_min_email: 3      # el email diario solo incluye noticias de esta importancia o más
 max_alertas_por_ejecucion: 5
 alertas_opinion: false        # true = también avisar de artículos de opinión importantes
 
@@ -15,7 +15,7 @@ ia:
   modelos_rapidos: [gemini-flash-lite-latest, gemini-2.5-flash-lite]   # clasificar y traducir titulares
   modelos_analisis: [gemini-flash-latest, gemini-2.5-flash]            # resumen y cifras del artículo
   max_clasificar_por_ejecucion: 300   # titulares (van de 25 en 25: 12 peticiones)
-  max_analisis_por_ejecucion: 15      # artículos leídos a fondo por ejecución (8 ejecuciones/día ≈ 120)
+  max_analisis_por_ejecucion: 12      # artículos leídos a fondo por ejecución (8 ejecuciones/día ≈ 120)
   importancia_min_analisis: 3         # se leen a fondo las de importancia ≥ 3 y las de tus fuentes fijas
 
 # Expresiones para "cualquier país del CCG"
@@ -46,6 +46,10 @@ fuentes_fijas:
     sitios: [spa.gov.sa, wam.ae, qna.org.qa, kuna.net.kw, omannews.gov.om, bna.bh]
   - nombre: FMI
     sitios: [imf.org]
+  - nombre: Al Arabiya
+    sitios: [alarabiya.net]          # incluye english.alarabiya.net
+  - nombre: Al Jazeera
+    sitios: [aljazeera.com, aljazeera.net]
 
 # ===========================================================================
 # 2. TEMAS — cada tema se busca en inglés y en árabe en todo el CCG,

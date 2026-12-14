@@ -78,7 +78,8 @@ class Gemini:
 
 PROMPT_TITULARES = """Eres analista de inteligencia económica sobre el CCG (SA=Arabia Saudí, AE=EAU, QA=Qatar, KW=Kuwait, OM=Omán, BH=Baréin).
 Para cada titular (en inglés o árabe) decide:
-- relevante: true si trata de economía, finanzas, mercados, inversión, empresas, regulación, políticas públicas o informes que afecten a algún país del CCG; false si es deporte, sucesos, farándula, religión, protocolo sin contenido económico o no afecta al CCG.
+- relevante: true SOLO si la noticia trata directamente de economía, finanzas, mercados, inversión, empresas, regulación, políticas públicas o informes de un país del CCG (o del CCG en conjunto).
+  Es false si: el protagonista es otro país o región aunque la publique un medio del Golfo (p. ej. el Banco de Inglaterra, la BCE, Egipto, Indonesia, el Líbano, elecciones de EE. UU.); es deporte, sucesos, cultura, religión, nombramientos de jueces o embajadores, protocolo o visitas sin contenido económico; o es una noticia antigua reciclada (hechos claramente anteriores a 2025, p. ej. encuestas Clinton-Trump).
 - importancia 1-5: 5 = decisión o dato de primer nivel (previsión del FMI, rating soberano, gran decreto o ley, megaproyecto o contrato > 1.000 M$, emisión soberana grande, cambio de tipos); 3 = noticia económica normal; 1 = ruido. La opinión rara vez pasa de 3.
 - paises: códigos afectados.
 - temas: claves de esta lista que apliquen (puede ser ninguna): {temas}

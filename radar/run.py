@@ -161,16 +161,20 @@ def fecha(entry):
     return datetime(*st[:6], tzinfo=timezone.utc) if st else datetime.now(timezone.utc)
 
 
-def resolver_url(link):
+def resolver_url(link, pausa=4):
+    """Convierte el enlace de Google News en la URL real del medio (2 intentos, con pausa)."""
     if "news.google.com" not in link:
         return link
-    try:
-        from googlenewsdecoder import gnewsdecoder
-        r = gnewsdecoder(link, interval=1)
-        if r.get("status"):
-            return r["decoded_url"]
-    except Exception as e:  # noqa: BLE001
-        print("  ! no se pudo resolver URL:", e)
+    from googlenewsdecoder import gnewsdecoder
+    for intento in range(2):
+        try:
+            r = gnewsdecoder(link, interval=pausa)
+            if r.get("status"):
+                return r["decoded_url"]
+            print("  ! Google News no devolvió la URL:", str(r.get("message", ""))[:120])
+        except Exception as e:  # noqa: BLE001
+            print("  ! no se pudo resolver URL:", e)
+        time.sleep(pausa * (intento + 2))
     return ""
 
 
@@ -242,15 +246,8 @@ def main():
             time.sleep(1.2)
     print(f"{len(nuevos)} entradas nuevas de {len(feeds)} feeds ({descartadas} descartadas por fuente)")
 
-    # 3. URL real (tope por ejecución; lo que quede se resuelve en la siguiente)
-    sin_url = [i for i in por_id.values() if not i["url"] and i.get("intentos_url", 0) < 3]
-    sin_url.sort(key=lambda i: i["fecha"], reverse=True)
-    if not args.sin_red:
-        for it in sin_url[: cfg.get("max_urls_por_ejecucion", 80)]:
-            it["url"] = resolver_url(it["link_rss"])
-            it["intentos_url"] = it.get("intentos_url", 0) + 1
-            if it["url"] and ES_OPINION.search(it["url"]):
-                it["opinion"] = True
+    # 3. La URL real del artículo se resuelve más abajo, solo para lo que se va a leer a fondo:
+    #    Google limita mucho estas consultas desde GitHub, así que se hacen pocas y despacio.
 
     # 4. IA con Gemini (gratis): 4a clasificar titulares por lotes, 4b leer los artículos importantes
     ia = cfg.get("ia") or {}
@@ -293,11 +290,19 @@ def main():
     if usar_ia and cupo_ok:
         minimo = ia.get("importancia_min_analisis", 3)
         cand = [i for i in por_id.values()
-                if i.get("relevante", True) and not i.get("analizado") and i.get("url")
+                if i.get("relevante", True) and i.get("ia_ok") and not i.get("analizado")
+                and i.get("intentos_url", 0) < 3
                 and (i["importancia"] >= minimo or i.get("fija")) and i["fecha"] >= limite.isoformat()]
         cand.sort(key=lambda i: (i["importancia"], i["fecha"]), reverse=True)
         hechos = 0
         for it in cand[: ia.get("max_analisis_por_ejecucion", 15)]:
+            if not it.get("url"):
+                it["url"] = resolver_url(it["link_rss"])
+                it["intentos_url"] = it.get("intentos_url", 0) + 1
+                if not it["url"]:
+                    continue
+                if ES_OPINION.search(it["url"]):
+                    it["opinion"] = True
             try:
                 hechos += extract.analizar_articulo(it, profundo)
             except extract.CupoAgotado as e:

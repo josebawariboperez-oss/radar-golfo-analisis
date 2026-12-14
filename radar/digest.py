@@ -2,6 +2,7 @@
 import html
 import json
 import os
+import re
 import smtplib
 from datetime import datetime, timedelta, timezone
 from email.mime.text import MIMEText
@@ -63,7 +64,13 @@ def cargar_items():
 def main():
     items = cargar_items()
     desde = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
-    recientes = [i for i in items if i.get("visto", i["fecha"]) >= desde and i.get("relevante", True)]
+    cfg = (Path(__file__).resolve().parent.parent / "config" / "sources.yaml").read_text(encoding="utf-8")
+    m = re.search(r"^importancia_min_email:\s*(\d)", cfg, re.M)
+    minimo = int(m.group(1)) if m else 3
+    recientes = [i for i in items if i.get("visto", i["fecha"]) >= desde and i.get("relevante", True)
+                 and i.get("importancia", 0) >= minimo and not i.get("opinion")]
+    if any(i.get("ia_ok") for i in recientes):  # si la IA ha funcionado, solo lo revisado por ella
+        recientes = [i for i in recientes if i.get("ia_ok")]
     if not recientes:
         print("Nada nuevo; no se envía email")
         return
