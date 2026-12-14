@@ -161,6 +161,38 @@ def fecha(entry):
     return datetime(*st[:6], tzinfo=timezone.utc) if st else datetime.now(timezone.utc)
 
 
+def buscar_en_bing(item):
+    """Busca el titular en Bing Noticias (RSS) y devuelve (url_real, imagen, entradilla) del mismo medio.
+    Bing da el enlace real directamente, sin los bloqueos de Google."""
+    import html as _html
+    from urllib.parse import parse_qs, unquote
+    import requests
+    q = re.sub(r"\s+", " ", item["titulo"])[:150]
+    try:
+        r = requests.get(f"https://www.bing.com/news/search?q={quote_plus(q)}&format=rss",
+                         headers={"User-Agent": "Mozilla/5.0 (RadarGolfo)"}, timeout=20)
+        xml = r.text if r.ok else ""
+    except Exception as e:  # noqa: BLE001
+        print("  ! Bing no responde:", e)
+        return "", "", ""
+    mejor, nota = None, 0.0
+    for bloque in re.findall(r"<item>(.*?)</item>", xml, re.S):
+        tit = _html.unescape((re.search(r"<title>(.*?)</title>", bloque, re.S) or [None, ""])[1])
+        link = _html.unescape((re.search(r"<link>(.*?)</link>", bloque, re.S) or [None, ""])[1])
+        url = unquote(parse_qs(urlparse(link).query).get("url", [""])[0]) or link
+        if not url.startswith("http"):
+            continue
+        p = parecido(item["titulo"], tit)
+        if item.get("dominio") and dominio(url).endswith(item["dominio"]):
+            p += 0.5  # mismo medio: casi seguro que es la misma noticia
+        if p > nota:
+            img = _html.unescape((re.search(r"<News:Image>(.*?)</News:Image>", bloque, re.S) or [None, ""])[1])
+            desc = _html.unescape((re.search(r"<description>(.*?)</description>", bloque, re.S) or [None, ""])[1])
+            img = img.replace("http://", "https://")
+            mejor, nota = (url, img + "&w=700" if img else "", re.sub(r"<[^>]+>", "", desc)), p
+    return mejor if mejor and nota >= 0.75 else ("", "", "")
+
+
 def resolver_url(link, pausa=4):
     """Convierte el enlace de Google News en la URL real del medio (2 intentos, con pausa)."""
     if "news.google.com" not in link:
@@ -253,6 +285,7 @@ def main():
     ia = cfg.get("ia") or {}
     rapido = extract.Gemini(ia.get("modelos_rapidos") or ["gemini-flash-lite-latest", "gemini-2.5-flash-lite"])
     profundo = extract.Gemini(ia.get("modelos_analisis") or ["gemini-flash-latest", "gemini-2.5-flash"])
+    buscador = extract.Gemini(ia.get("modelos_analisis") or ["gemini-2.5-flash"])  # cupo aparte para búsquedas
     usar_ia = rapido.activo and not args.sin_red
     if not rapido.activo:
         print("  ! falta el secret GEMINI_API_KEY: clasifico solo con palabras clave")
@@ -300,7 +333,13 @@ def main():
         diag["enlaces_ok"] = diag["enlaces_fallidos"] = 0
         for it in cand[: ia.get("max_analisis_por_ejecucion", 15)]:
             if not it.get("url"):
-                it["url"] = resolver_url(it["link_rss"])
+                url, img, desc = buscar_en_bing(it)  # 1º Bing (rápido, sin bloqueos)
+                if url:
+                    it["url"] = url
+                    it["imagen"] = it.get("imagen") or img
+                    it["entradilla"] = desc
+                else:                                # 2º Google News (a menudo bloqueado)
+                    it["url"] = resolver_url(it["link_rss"])
                 it["intentos_url"] = it.get("intentos_url", 0) + 1
                 diag["enlaces_ok" if it["url"] else "enlaces_fallidos"] += 1
                 if it["url"] and ES_OPINION.search(it["url"]):
@@ -308,8 +347,12 @@ def main():
             try:
                 if it["url"]:
                     hechos += extract.analizar_articulo(it, profundo)
-                else:  # Google no dio el enlace real: Gemini busca la noticia y la resume
-                    hechos += extract.resumir_por_busqueda(it, profundo)
+                elif buscador.activo:  # sin enlace real: Gemini busca la noticia en Google y la resume
+                    try:
+                        hechos += extract.resumir_por_busqueda(it, buscador)
+                    except extract.CupoAgotado as e:
+                        print("  ! la búsqueda con Gemini no está disponible:", e)
+                        buscador.clave = ""  # no volver a intentarlo en esta ejecución
             except extract.CupoAgotado as e:
                 print("  ! Gemini sin cupo para análisis:", e)
                 break
@@ -318,7 +361,7 @@ def main():
         print(f"{hechos} artículos analizados a fondo ({profundo.peticiones} peticiones)")
         diag["analizados"] = hechos
         diag["candidatos"] = len(cand)
-    diag["errores_ia"] = rapido.errores + profundo.errores
+    diag["errores_ia"] = rapido.errores + profundo.errores + [f"(búsqueda) {e}" for e in buscador.errores]
 
     # 5. Guardar
     corte = (datetime.now(timezone.utc) - timedelta(days=RETENCION_DIAS)).isoformat()

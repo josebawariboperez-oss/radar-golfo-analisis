@@ -228,8 +228,12 @@ def analizar_articulo(item, gemini):
     texto, imagen = descargar(item.get("url"))
     if imagen:
         item["imagen"] = imagen
+    if len(texto) < 300 and len(item.get("entradilla", "")) > 80:
+        # muro de pago o web que bloquea: se usa la entradilla de Bing (las cifras se validan contra ella)
+        texto = f"{item['titulo']}\n{item['entradilla']}"
+        item["solo_entradilla"] = True
     item["analizado"] = True
-    if len(texto) < 300:  # sin texto no se extraen cifras, para no inventarlas
+    if len(texto) < 120:  # sin texto no se extraen cifras, para no inventarlas
         item["sin_texto"] = True
         return resumir_por_busqueda(item, gemini)
     d = gemini.json(PROMPT_ARTICULO.format(titulo=item["titulo"], fuente=item["fuente"], texto=texto), 3000)
