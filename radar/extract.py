@@ -38,10 +38,11 @@ class Gemini:
     def activo(self):
         return bool(self.clave)
 
-    def json(self, prompt, max_tokens=4096):
-        """Devuelve el JSON que responde el modelo. Lanza CupoAgotado si se acaba el cupo."""
+    def json(self, prompt, max_tokens=4096, buscar=False):
+        """Devuelve el JSON que responde el modelo. Lanza CupoAgotado si se acaba el cupo.
+        buscar=True deja que Gemini consulte Google (para noticias cuyo enlace no se pudo abrir)."""
         for modelo in list(self.modelos):
-            for intento in range(2):
+            for intento in range(4):
                 espera = self.pausa - (time.time() - self._ultima)
                 if espera > 0:
                     time.sleep(espera)
@@ -50,9 +51,7 @@ class Gemini:
                 r = requests.post(
                     API.format(m=modelo),
                     headers={"x-goog-api-key": self.clave, "Content-Type": "application/json"},
-                    json={"contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                          "generationConfig": {"responseMimeType": "application/json",
-                                               "temperature": 0.1, "maxOutputTokens": max_tokens}},
+                    json=self._cuerpo(prompt, max_tokens, buscar),
                     timeout=90,
                 )
                 if r.status_code == 404:  # modelo retirado: probar el siguiente de la lista
@@ -60,10 +59,13 @@ class Gemini:
                     self.modelos.remove(modelo)
                     break
                 if r.status_code == 429:
-                    if intento == 0:
-                        time.sleep(30)
-                        continue
-                    raise CupoAgotado(r.text[:200])
+                    # límite por minuto: esperar lo que pida Google y reintentar
+                    # límite por día: no hay nada que hacer hasta mañana
+                    if "PerDay" in r.text or "per day" in r.text.lower() or intento == 3:
+                        raise CupoAgotado(f"{modelo}: cupo agotado ({r.text[:160]})")
+                    m = re.search(r'"retryDelay":\s*"(\d+)', r.text)
+                    time.sleep((int(m.group(1)) if m else 60) + 3)
+                    continue
                 if r.status_code == 400 and "API key" in r.text:
                     raise CupoAgotado("la clave de Gemini no es válida: revisa el secret GEMINI_API_KEY")
                 if r.status_code in (401, 403):
@@ -72,6 +74,17 @@ class Gemini:
                 partes = r.json()["candidates"][0]["content"]["parts"]
                 return _parse_json("".join(p.get("text", "") for p in partes))
         raise CupoAgotado("ningún modelo disponible; revisa 'modelos' en config/sources.yaml")
+
+
+    @staticmethod
+    def _cuerpo(prompt, max_tokens, buscar):
+        conf = {"temperature": 0.1, "maxOutputTokens": max_tokens}
+        cuerpo = {"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": conf}
+        if buscar:
+            cuerpo["tools"] = [{"google_search": {}}]  # con herramientas no se admite el modo JSON
+        else:
+            conf["responseMimeType"] = "application/json"
+        return cuerpo
 
 
 # ---------------------------------------------------------------- 1. titulares
@@ -186,6 +199,28 @@ def descargar(url):
         return "", ""
 
 
+PROMPT_BUSQUEDA = """Busca en Google esta noticia publicada por {fuente} el {fecha} y léela:
+"{titulo}"
+Devuelve SOLO un objeto JSON (sin texto alrededor):
+{{"encontrada": true, "titular_es": "titular en español", "resumen": "2 frases en español: qué ha pasado y por qué importa, con los datos clave (cifras, fechas, quién decide)"}}
+Si no encuentras esa noticia concreta, devuelve {{"encontrada": false}}. No inventes nada.
+"""
+
+
+def resumir_por_busqueda(item, gemini):
+    """Plan B cuando no se puede abrir el artículo: Gemini lo busca en Google y lo resume.
+    No extrae cifras (no hay texto con el que verificarlas)."""
+    d = gemini.json(PROMPT_BUSQUEDA.format(titulo=item["titulo"], fuente=item["fuente"],
+                                           fecha=item["fecha"][:10]), 1500, buscar=True)
+    item["analizado"] = True
+    if not d.get("encontrada"):
+        return False
+    item["titular_es"] = str(d.get("titular_es") or item.get("titular_es") or "").strip()
+    item["resumen"] = str(d.get("resumen") or "").strip()
+    item["resumen_por_busqueda"] = True
+    return bool(item["resumen"])
+
+
 def analizar_articulo(item, gemini):
     """Añade titular_es, resumen, cifras validadas e imagen. True si se analizó."""
     texto, imagen = descargar(item.get("url"))
@@ -194,7 +229,7 @@ def analizar_articulo(item, gemini):
     item["analizado"] = True
     if len(texto) < 300:  # sin texto no se extraen cifras, para no inventarlas
         item["sin_texto"] = True
-        return False
+        return resumir_por_busqueda(item, gemini)
     d = gemini.json(PROMPT_ARTICULO.format(titulo=item["titulo"], fuente=item["fuente"], texto=texto), 3000)
     item["titular_es"] = str(d.get("titular_es") or item.get("titular_es") or "").strip()
     item["resumen"] = str(d.get("resumen") or "").strip()

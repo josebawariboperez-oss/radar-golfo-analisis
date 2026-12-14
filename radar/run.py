@@ -269,7 +269,7 @@ def main():
             print(f"{n} titulares clasificados con Gemini ({rapido.peticiones} peticiones)")
         except extract.CupoAgotado as e:
             cupo_ok = False
-            print("  ! Gemini sin cupo o clave no válida:", e)
+            print("  ! Gemini (titulares) sin cupo o clave no válida:", e)
     for it in pendientes:
         if it.get("puntuado") and usar_ia:
             it["ia_ok"] = True
@@ -287,7 +287,7 @@ def main():
         it["puntuado"] = True
 
     # 4b. Análisis profundo (resumen + cifras) de lo más importante, con tope por cupo diario
-    if usar_ia and cupo_ok:
+    if usar_ia:  # el modelo de análisis tiene su propio cupo, aunque el rápido se haya agotado
         minimo = ia.get("importancia_min_analisis", 3)
         cand = [i for i in por_id.values()
                 if i.get("relevante", True) and i.get("ia_ok") and not i.get("analizado")
@@ -299,12 +299,13 @@ def main():
             if not it.get("url"):
                 it["url"] = resolver_url(it["link_rss"])
                 it["intentos_url"] = it.get("intentos_url", 0) + 1
-                if not it["url"]:
-                    continue
-                if ES_OPINION.search(it["url"]):
+                if it["url"] and ES_OPINION.search(it["url"]):
                     it["opinion"] = True
             try:
-                hechos += extract.analizar_articulo(it, profundo)
+                if it["url"]:
+                    hechos += extract.analizar_articulo(it, profundo)
+                else:  # Google no dio el enlace real: Gemini busca la noticia y la resume
+                    hechos += extract.resumir_por_busqueda(it, profundo)
             except extract.CupoAgotado as e:
                 print("  ! Gemini sin cupo para análisis:", e)
                 break
