@@ -21,7 +21,7 @@ import re
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlparse
 
 import feedparser
 import yaml
@@ -52,10 +52,44 @@ def construir_feeds(cfg):
     feeds = []
     for p in cfg["paises"]:
         for cat, c in cfg["categorias"].items():
-            q = c["plantilla"].format(q=p["q"], bc=p.get("banco_central", ""))
+            q = c["plantilla"].format(q=p["q"], bc=p.get("banco_central", ""), ag=p.get("agencia", ""))
             feeds.append({"url": GN.format(q=quote_plus(q)), "pais": p["codigo"], "categoria": cat})
     feeds.extend(cfg.get("feeds_directos") or [])
     return feeds
+
+
+def mapa_fuentes(cfg):
+    """dominio -> tipo de fuente (oficiales, internacionales, regionales, analisis)."""
+    m = {}
+    for tipo, doms in (cfg.get("fuentes") or {}).items():
+        for d in doms or []:
+            m[d.lower().removeprefix("www.")] = tipo
+    for p in cfg["paises"]:
+        for d in (p.get("banco_central"), p.get("agencia")):
+            if d:
+                m[d.lower()] = "oficiales"
+    return m
+
+
+def dominio(url):
+    host = urlparse(url or "").netloc.lower().split(":")[0]
+    return host.removeprefix("www.")
+
+
+def tipo_fuente(dom, mapa):
+    """Acepta subdominios: news.reuters.com -> reuters.com."""
+    partes = dom.split(".")
+    for k in range(len(partes) - 1):
+        cand = ".".join(partes[k:])
+        if cand in mapa:
+            return mapa[cand]
+    return None
+
+
+def parecido(a, b):
+    pa = set(re.findall(r"[a-z]{4,}", a.lower()))
+    pb = set(re.findall(r"[a-z]{4,}", b.lower()))
+    return len(pa & pb) / max(1, min(len(pa), len(pb)))
 
 
 def limpiar_titulo(t):
@@ -94,6 +128,10 @@ def main():
 
     cfg = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))
     nombres = {p["codigo"]: p["nombre"] for p in cfg["paises"]}
+    banderas = {p["codigo"]: p.get("bandera", "") for p in cfg["paises"]}
+    fuentes = mapa_fuentes(cfg)
+    solo_calidad = cfg.get("solo_fuentes_calidad", True)
+    descartadas = 0
     etiquetas = {k: v["etiqueta"] for k, v in cfg["categorias"].items()}
 
     items = cargar_json(DATA / "items.json", [])
@@ -116,20 +154,27 @@ def main():
                 continue
             if fecha(e) < limite:
                 continue
-            fuente = (e.get("source") or {}).get("title") or ""
+            src = e.get("source") or {}
+            fuente = src.get("title") or ""
+            dom = dominio(src.get("href") or e.get("link", ""))
+            tipo_f = tipo_fuente(dom, fuentes)
+            if solo_calidad and not tipo_f:
+                descartadas += 1
+                continue
             it = {
                 "id": iid, "titulo": limpiar_titulo(titulo), "fuente": fuente,
                 "fecha": fecha(e).isoformat(), "visto": ahora,
                 "link_rss": e.get("link", ""), "url": "",
                 "paises": [f["pais"]], "categoria": f["categoria"],
                 "categoria_etiqueta": etiquetas.get(f["categoria"], f.get("categoria", "")),
+                "dominio": dom, "tipo_fuente": tipo_f,
                 "importancia": 2, "relevante": True, "puntuado": False, "alertado": False,
             }
             por_id[iid] = it
             nuevos.append(it)
         if not args.feed:
             time.sleep(1)
-    print(f"{len(nuevos)} entradas nuevas de {len(feeds)} feeds")
+    print(f"{len(nuevos)} entradas nuevas de {len(feeds)} feeds ({descartadas} descartadas por fuente)")
 
     # 3. URL real (tope por ejecución; lo que quede se resuelve en la siguiente)
     sin_url = [i for i in por_id.values() if not i["url"] and i.get("intentos_url", 0) < 3]
@@ -155,20 +200,32 @@ def main():
     # 5. Guardar
     corte = (datetime.now(timezone.utc) - timedelta(days=RETENCION_DIAS)).isoformat()
     items = sorted((i for i in por_id.values() if i["fecha"] >= corte), key=lambda i: i["fecha"], reverse=True)
+    if solo_calidad:  # limpia también lo guardado antes de activar el filtro
+        items = [i for i in items if i.get("tipo_fuente")]
     for i in items:
         i["paises_nombres"] = [nombres.get(p, p) for p in i["paises"]]
 
-    # 6. Alertas
+    # 6. Alertas: solo fuentes de la lista, sin repetir la misma historia, con resumen
     dash = os.environ.get("DASHBOARD_URL", "")
     enviadas = 0
     if not args.sin_alertas:
+        hace_24h = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+        recientes = [i["titulo"] for i in items if i.get("alertado") and i.get("visto", "") >= hace_24h]
         for it in items:
-            if enviadas >= 6:
+            if enviadas >= cfg.get("max_alertas_por_ejecucion", 5):
                 break
-            if it["relevante"] and not it["alertado"] and it["importancia"] >= cfg.get("umbral_alerta", 4):
-                if notify.enviar_alerta(it, dash):
-                    enviadas += 1
-                it["alertado"] = True
+            if (it["alertado"] or not it["relevante"] or not it.get("tipo_fuente")
+                    or it["importancia"] < cfg.get("umbral_alerta", 4)):
+                continue
+            it["alertado"] = True
+            if any(parecido(it["titulo"], t) >= 0.6 for t in recientes):
+                continue  # la misma noticia ya llegó desde otro medio
+            if not args.sin_red and not it.get("resumen"):
+                extract.resumir_para_alerta(it)
+            it["banderas"] = "".join(banderas.get(p, "") for p in it["paises"])
+            if notify.enviar_alerta(it, dash):
+                enviadas += 1
+                recientes.append(it["titulo"])
 
     guardar_json(DATA / "items.json", items)
     guardar_json(DATA / "meta.json", {"actualizado": ahora, "paises": nombres, "categorias": etiquetas})

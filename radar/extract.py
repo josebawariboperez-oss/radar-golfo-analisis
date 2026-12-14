@@ -114,3 +114,51 @@ def _parse_json(raw: str):
     raw = raw.strip()
     m = re.search(r"\{.*\}", raw, re.S)
     return json.loads(m.group(0) if m else raw)
+
+
+# ---------- resumen para las alertas (solo los pocos artículos que generan notificación) ----------
+
+PROMPT_ALERTA = """Eres analista económico del CCG. A partir del artículo, devuelve SOLO JSON:
+{{"titular_es": "titular traducido al español, claro y breve (máx. 14 palabras)",
+  "resumen": "2 frases en español con lo esencial y, si los hay, los datos clave (cifras, fechas, quién decide)"}}
+No inventes nada que no esté en el texto.
+
+TÍTULO: {titulo}
+FUENTE: {fuente}
+TEXTO:
+{texto}
+"""
+
+
+def texto_articulo(url):
+    if not url:
+        return ""
+    try:
+        import trafilatura
+        html = trafilatura.fetch_url(url)
+        return (trafilatura.extract(html) or "")[:6000] if html else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def resumir_para_alerta(item, token=None):
+    """Rellena item['titular_es'] e item['resumen'] con GitHub Models. Si falla, deja lo que haya."""
+    token = token or os.environ.get("GITHUB_TOKEN")
+    if not token:
+        return
+    texto = texto_articulo(item.get("url")) or "(solo disponible el titular)"
+    try:
+        r = requests.post(
+            GH_MODELS_URL,
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={"model": GH_MODEL, "temperature": 0.2, "response_format": {"type": "json_object"},
+                  "messages": [{"role": "user", "content": PROMPT_ALERTA.format(
+                      titulo=item["titulo"], fuente=item["fuente"], texto=texto)}]},
+            timeout=60,
+        )
+        r.raise_for_status()
+        d = _parse_json(r.json()["choices"][0]["message"]["content"])
+        item["titular_es"] = str(d.get("titular_es", "")).strip()
+        item["resumen"] = str(d.get("resumen", "")).strip()
+    except Exception as e:  # noqa: BLE001
+        print("  ! no se pudo resumir para la alerta:", e)

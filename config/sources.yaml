@@ -1,50 +1,145 @@
 # Radar Golfo — fuentes
 # Cada país genera varias búsquedas en Google News (una por categoría).
-# {q} se sustituye por la expresión de búsqueda del país.
+# {q} = expresión de búsqueda del país, {bc} = web del banco central, {ag} = agencia oficial de noticias.
 # "when:2d" limita a los últimos 2 días; el script descarta lo ya visto.
 
 dias_atras: 3                # ignora noticias más antiguas que esto
-max_por_feed: 15             # entradas como máximo por cada feed y ejecución
+max_por_feed: 20             # entradas como máximo por cada feed y ejecución
 max_urls_por_ejecucion: 80   # tope de enlaces de Google News a resolver por ejecución
 umbral_alerta: 4             # importancia (1-5) a partir de la cual llega una alerta al móvil
+max_alertas_por_ejecucion: 5
+
+# ---------------------------------------------------------------------------
+# FILTRO DE FUENTES
+# true  = solo se guardan noticias de los dominios de la lista de abajo (recomendado)
+# false = se aceptan todas, pero las de fuera de la lista nunca generan alerta
+solo_fuentes_calidad: true
+
+fuentes:
+  oficiales:        # agencias de noticias estatales, bancos centrales y organismos
+    - spa.gov.sa
+    - wam.ae
+    - qna.org.qa
+    - kuna.net.kw
+    - omannews.gov.om
+    - bna.bh
+    - imf.org
+    - worldbank.org
+    - opec.org
+    - iea.org
+    - fitchratings.com
+    - spglobal.com
+    - moodys.com
+  internacionales:
+    - reuters.com
+    - bloomberg.com
+    - ft.com
+    - wsj.com
+    - economist.com
+    - cnbc.com
+    - apnews.com
+    - aljazeera.com
+    - semafor.com
+    - asharq.com
+    - asharqbusiness.com
+  regionales:       # prensa económica del Golfo
+    - agbi.com
+    - zawya.com
+    - meed.com
+    - arabnews.com
+    - saudigazette.com.sa
+    - argaam.com
+    - thenationalnews.com
+    - gulfnews.com
+    - khaleejtimes.com
+    - gulfbusiness.com
+    - arabianbusiness.com
+    - tradearabia.com
+    - thepeninsulaqatar.com
+    - gulf-times.com
+    - qatar-tribune.com
+    - timesofoman.com
+    - muscatdaily.com
+    - omanobserver.om
+    - arabtimesonline.com
+    - timeskuwait.com
+    - gdnonline.com
+    - newsofbahrain.com
+    - zawya.com
+  analisis:         # consultoras, think tanks y research
+    - mckinsey.com
+    - bcg.com
+    - pwc.com
+    - strategyand.pwc.com
+    - kearney.com
+    - oliverwyman.com
+    - rolandberger.com
+    - deloitte.com
+    - ey.com
+    - kpmg.com
+    - adlittle.com
+    - chathamhouse.org
+    - atlanticcouncil.org
+    - agsiw.org
+    - carnegieendowment.org
+    - mei.edu
+    - csis.org
+    - brookings.edu
+    - cfr.org
+    - mufgresearch.com
+    - emiratesnbdresearch.com
 
 paises:
   - codigo: SA
     nombre: Arabia Saudí
+    bandera: "🇸🇦"
     q: '"Saudi Arabia" OR Saudi OR Riyadh'
     banco_central: sama.gov.sa
+    agencia: spa.gov.sa
   - codigo: AE
     nombre: EAU
+    bandera: "🇦🇪"
     q: 'UAE OR "United Arab Emirates" OR Dubai OR "Abu Dhabi"'
     banco_central: centralbank.ae
+    agencia: wam.ae
   - codigo: QA
     nombre: Qatar
+    bandera: "🇶🇦"
     q: 'Qatar OR Doha'
     banco_central: qcb.gov.qa
+    agencia: qna.org.qa
   - codigo: KW
     nombre: Kuwait
+    bandera: "🇰🇼"
     q: 'Kuwait'
     banco_central: cbk.gov.kw
+    agencia: kuna.net.kw
   - codigo: OM
     nombre: Omán
+    bandera: "🇴🇲"
     q: 'Oman OR Muscat'
     banco_central: cbo.gov.om
+    agencia: omannews.gov.om
   - codigo: BH
     nombre: Baréin
+    bandera: "🇧🇭"
     q: 'Bahrain OR Manama'
     banco_central: cbb.gov.bh
+    agencia: bna.bh
 
-# Plantillas de búsqueda por categoría. {q} = países, {bc} = web del banco central.
 categorias:
   noticias:
     etiqueta: Noticias económicas
-    plantilla: '({q}) (economy OR GDP OR inflation OR budget OR bonds OR stocks OR oil OR investment) when:2d'
+    plantilla: '({q}) (economy OR GDP OR inflation OR budget OR bonds OR stocks OR oil OR investment OR IPO) when:2d'
   regulacion:
     etiqueta: Regulación y políticas
-    plantilla: '({q}) (regulation OR decree OR "new law" OR ministry OR "royal decree" OR policy OR licensing) when:2d'
+    plantilla: '({q}) (regulation OR decree OR "new law" OR ministry OR "royal decree" OR "cabinet approves" OR policy OR licensing) when:2d'
+  oficiales:
+    etiqueta: Fuentes oficiales
+    plantilla: '(site:{ag} OR site:{bc}) (economy OR investment OR decree OR approves OR budget OR agreement) when:3d'
   organismos:
-    etiqueta: Organismos (FMI, BM, bancos centrales)
-    plantilla: '({q}) (site:imf.org OR site:worldbank.org OR site:{bc} OR "IMF" OR "World Bank" OR "central bank") when:3d'
+    etiqueta: Organismos y ratings
+    plantilla: '({q}) (IMF OR "World Bank" OR "central bank" OR Fitch OR Moody''s OR "S&P Global") when:3d'
   consultoras:
     etiqueta: Consultoras y think tanks
     plantilla: '({q}) (McKinsey OR BCG OR PwC OR "Strategy&" OR Kearney OR "Oliver Wyman" OR "Roland Berger" OR Deloitte OR EY OR KPMG OR "Arthur D. Little" OR "Chatham House" OR "Atlantic Council" OR AGSIW OR Carnegie) (report OR study OR survey OR outlook) when:3d'
@@ -52,6 +147,6 @@ categorias:
 # Feeds RSS directos adicionales (opcional). Ejemplo:
 # feeds_directos:
 #   - url: https://ejemplo.com/rss
-#     pais: SA            # o GCC si es regional
-#     categoria: organismos
+#     pais: SA
+#     categoria: noticias
 feeds_directos: []
