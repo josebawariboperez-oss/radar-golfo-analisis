@@ -1,0 +1,116 @@
+"""IA del lado de GitHub (gratis): puntuación rápida de titulares por lotes con GitHub Models.
+
+El análisis profundo (resumen + cifras) lo hace n8n en tu ordenador con Gemini.
+Aquí también vive validar_cifras(), la misma regla que aplica n8n.
+"""
+import json
+import os
+import re
+import unicodedata
+
+import requests
+
+GH_MODELS_URL = "https://models.github.ai/inference/chat/completions"
+GH_MODEL = os.environ.get("RADAR_GH_MODEL", "openai/gpt-4.1-mini")
+
+PROMPT_TITULARES = """Eres analista de inteligencia económica sobre el CCG (SA=Arabia Saudí, AE=EAU, QA=Qatar, KW=Kuwait, OM=Omán, BH=Baréin).
+Para cada titular decide:
+- relevante: true si trata de economía, finanzas, mercados, inversión, regulación, políticas públicas o informes sobre algún país del CCG; false si es deporte, sucesos, farándula o no afecta al CCG.
+- importancia 1-5: 5 = decisión o dato de primer nivel (cambio de previsión del FMI, rating soberano, gran decreto o ley, megaproyecto o contrato > 1.000 M$, emisión soberana grande, cambio de tipos); 3 = noticia económica normal; 1 = ruido.
+- paises: códigos afectados.
+
+Devuelve SOLO JSON: {{"r": [{{"i": 0, "relevante": true, "importancia": 3, "paises": ["SA"]}}, ...]}}
+
+TITULARES:
+{lista}
+"""
+
+
+def puntuar_titulares(items, token=None, lote=30):
+    """Añade relevante/importancia/paises a cada item. Devuelve nº de items puntuados."""
+    token = token or os.environ.get("GITHUB_TOKEN")
+    if not token or not items:
+        return 0
+    hechos = 0
+    for k in range(0, len(items), lote):
+        grupo = items[k:k + lote]
+        lista = "\n".join(f"{i}. {it['titulo']} ({it['fuente']})" for i, it in enumerate(grupo))
+        try:
+            r = requests.post(
+                GH_MODELS_URL,
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                json={"model": GH_MODEL, "temperature": 0.1,
+                      "response_format": {"type": "json_object"},
+                      "messages": [{"role": "user", "content": PROMPT_TITULARES.format(lista=lista)}]},
+                timeout=60,
+            )
+            r.raise_for_status()
+            datos = _parse_json(r.json()["choices"][0]["message"]["content"]).get("r", [])
+        except Exception as e:  # noqa: BLE001
+            print("  ! GitHub Models falló, uso palabras clave:", e)
+            continue
+        for d in datos:
+            try:
+                it = grupo[int(d["i"])]
+            except (KeyError, ValueError, IndexError, TypeError):
+                continue
+            it["relevante"] = bool(d.get("relevante", True))
+            it["importancia"] = max(1, min(5, int(d.get("importancia", 2) or 2)))
+            it["paises_ia"] = [p for p in d.get("paises") or [] if isinstance(p, str)]
+            it["puntuado"] = True
+            hechos += 1
+    return hechos
+
+
+PALABRAS_CLAVE = {
+    4: ["imf", "world bank", "royal decree", "sovereign", "credit rating", "downgrade", "upgrade",
+        "gdp", "interest rate", "budget"],
+    3: ["inflation", "deficit", "central bank", "pif", "adia", "qia", "mubadala", "aramco", "ipo", "bond"],
+}
+
+
+def puntuar_sin_ia(item):
+    t = item["titulo"].lower()
+    imp = 2
+    for nivel, palabras in PALABRAS_CLAVE.items():
+        if any(p in t for p in palabras):
+            imp = max(imp, nivel)
+    item["importancia"] = imp
+
+
+# ---------- validación de cifras (misma lógica que el nodo "Unir y validar" de n8n) ----------
+
+def _norm(s: str) -> str:
+    s = unicodedata.normalize("NFKC", s or "").lower()
+    s = s.replace("’", "'").replace("“", '"').replace("”", '"')
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _digits(x) -> str:
+    return re.sub(r"[^0-9]", "", str(x))
+
+
+def validar_cifras(cifras, texto):
+    """Descarta cifras cuya cita no esté en el texto o cuyo número no esté en la cita."""
+    t = _norm(texto)
+    buenas = []
+    for c in cifras or []:
+        cita = _norm(c.get("cita", ""))
+        if len(cita) < 8 or cita not in t:
+            continue
+        try:
+            v = float(c.get("valor"))
+        except (TypeError, ValueError):
+            continue
+        num = _digits(("%g" % v).replace("-", ""))
+        if not num or num not in _digits(cita):
+            continue
+        c["valor"] = v
+        buenas.append(c)
+    return buenas
+
+
+def _parse_json(raw: str):
+    raw = raw.strip()
+    m = re.search(r"\{.*\}", raw, re.S)
+    return json.loads(m.group(0) if m else raw)

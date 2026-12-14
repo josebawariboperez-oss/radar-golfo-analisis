@@ -1,0 +1,57 @@
+# Radar Golfo — fuentes
+# Cada país genera varias búsquedas en Google News (una por categoría).
+# {q} se sustituye por la expresión de búsqueda del país.
+# "when:2d" limita a los últimos 2 días; el script descarta lo ya visto.
+
+dias_atras: 3                # ignora noticias más antiguas que esto
+max_por_feed: 15             # entradas como máximo por cada feed y ejecución
+max_urls_por_ejecucion: 80   # tope de enlaces de Google News a resolver por ejecución
+umbral_alerta: 4             # importancia (1-5) a partir de la cual llega una alerta al móvil
+
+paises:
+  - codigo: SA
+    nombre: Arabia Saudí
+    q: '"Saudi Arabia" OR Saudi OR Riyadh'
+    banco_central: sama.gov.sa
+  - codigo: AE
+    nombre: EAU
+    q: 'UAE OR "United Arab Emirates" OR Dubai OR "Abu Dhabi"'
+    banco_central: centralbank.ae
+  - codigo: QA
+    nombre: Qatar
+    q: 'Qatar OR Doha'
+    banco_central: qcb.gov.qa
+  - codigo: KW
+    nombre: Kuwait
+    q: 'Kuwait'
+    banco_central: cbk.gov.kw
+  - codigo: OM
+    nombre: Omán
+    q: 'Oman OR Muscat'
+    banco_central: cbo.gov.om
+  - codigo: BH
+    nombre: Baréin
+    q: 'Bahrain OR Manama'
+    banco_central: cbb.gov.bh
+
+# Plantillas de búsqueda por categoría. {q} = países, {bc} = web del banco central.
+categorias:
+  noticias:
+    etiqueta: Noticias económicas
+    plantilla: '({q}) (economy OR GDP OR inflation OR budget OR bonds OR stocks OR oil OR investment) when:2d'
+  regulacion:
+    etiqueta: Regulación y políticas
+    plantilla: '({q}) (regulation OR decree OR "new law" OR ministry OR "royal decree" OR policy OR licensing) when:2d'
+  organismos:
+    etiqueta: Organismos (FMI, BM, bancos centrales)
+    plantilla: '({q}) (site:imf.org OR site:worldbank.org OR site:{bc} OR "IMF" OR "World Bank" OR "central bank") when:3d'
+  consultoras:
+    etiqueta: Consultoras y think tanks
+    plantilla: '({q}) (McKinsey OR BCG OR PwC OR "Strategy&" OR Kearney OR "Oliver Wyman" OR "Roland Berger" OR Deloitte OR EY OR KPMG OR "Arthur D. Little" OR "Chatham House" OR "Atlantic Council" OR AGSIW OR Carnegie) (report OR study OR survey OR outlook) when:3d'
+
+# Feeds RSS directos adicionales (opcional). Ejemplo:
+# feeds_directos:
+#   - url: https://ejemplo.com/rss
+#     pais: SA            # o GCC si es regional
+#     categoria: organismos
+feeds_directos: []

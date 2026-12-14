@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1f1a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Radar Golfo">
+<link rel="manifest" href="manifest.json">
+<title>Radar Golfo</title>
+<style>
+:root{--bg:#f6f7f5;--card:#fff;--ink:#16201d;--mute:#6b746f;--line:#e3e6e2;--acc:#0b7a55;--acc2:#e7f3ed;--hot:#c2410c;--hot2:#fdeee5}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1412;--card:#151e1b;--ink:#e6ebe8;--mute:#8d9893;--line:#24302c;--acc:#3ccf91;--acc2:#16312a;--hot:#fb8c4b;--hot2:#3a2216}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding-bottom:env(safe-area-inset-bottom)}
+header{position:sticky;top:0;z-index:5;background:var(--bg);padding:calc(10px + env(safe-area-inset-top)) 14px 6px;border-bottom:1px solid var(--line)}
+h1{font-size:19px;margin:0;letter-spacing:-.2px}
+h1 span{color:var(--acc)}
+.upd{font-size:12px;color:var(--mute)}
+.tabs{display:flex;gap:6px;margin:10px 0 8px}
+.tab{flex:1;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px;border-radius:10px;font-weight:600;font-size:14px}
+.tab.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:5px 11px;border-radius:999px;font-size:13px}
+.chip.on{background:var(--acc2);border-color:var(--acc);color:var(--acc);font-weight:600}
+input[type=search]{width:100%;padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:15px;margin-top:2px}
+main{padding:10px 14px;max-width:760px;margin:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:10px}
+.card.hot{border-left:4px solid var(--hot)}
+.meta{font-size:12px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+.pill{background:var(--acc2);color:var(--acc);border-radius:6px;padding:1px 7px;font-weight:600;font-size:11px}
+.pill.hot{background:var(--hot2);color:var(--hot)}
+.card a.t{display:block;color:var(--ink);text-decoration:none;font-weight:650;font-size:15.5px;margin:5px 0 4px}
+.res{font-size:14px;color:var(--ink);opacity:.85;margin:0}
+.figs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.fig{background:var(--acc2);border-radius:8px;padding:4px 8px;font-size:12.5px}
+.fig b{color:var(--acc)}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:11.5px;color:var(--mute);text-transform:uppercase;letter-spacing:.3px}
+td.v{font-weight:700;color:var(--acc);white-space:nowrap}
+td small{color:var(--mute)}
+.empty{text-align:center;color:var(--mute);padding:40px 10px}
+.more{display:block;margin:6px auto 20px;padding:9px 18px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Radar <span>Golfo</span></h1>
+  <div class="upd" id="upd">Cargando…</div>
+  <div class="tabs">
+    <button class="tab on" data-v="noticias">Noticias</button>
+    <button class="tab" data-v="cifras">Cifras</button>
+  </div>
+  <div class="chips" id="paises"></div>
+  <div class="chips" id="cats"></div>
+  <input type="search" id="q" placeholder="Buscar (p. ej. PIB, Aramco, IMF)…">
+</header>
+<main id="out"></main>
+<script>
+const S={vista:'noticias',pais:'',cat:'',q:'',soloHot:false,n:40};
+let ITEMS=[],CIFRAS=[],META={paises:{},categorias:{}};
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const cuando=iso=>{const d=(Date.now()-new Date(iso))/36e5;if(d<1)return'hace '+Math.max(1,Math.round(d*60))+' min';if(d<24)return'hace '+Math.round(d)+' h';return new Date(iso).toLocaleDateString('es-ES',{day:'numeric',month:'short'})};
+const CATF={macro:'Macro',mercados:'Mercados',inversion:'Inversión',sectorial:'Sectorial'};
+
+function chips(){
+  const p=[['','Todos'],...Object.entries(META.paises)];
+  $('#paises').innerHTML=p.map(([k,v])=>`<button class="chip ${S.pais===k?'on':''}" data-p="${k}">${esc(v)}</button>`).join('');
+  const c=S.vista==='noticias'
+    ? [['','Todo'],['__hot','🔴 Importante'],...Object.entries(META.categorias)]
+    : [['','Todas'],...Object.entries(CATF)];
+  $('#cats').innerHTML=c.map(([k,v])=>`<button class="chip ${(k==='__hot'?S.soloHot:S.cat===k&&!(k===''&&S.soloHot))?'on':''}" data-c="${k}">${esc(v)}</button>`).join('');
+}
+function filtroTexto(...xs){if(!S.q)return true;const q=S.q.toLowerCase();return xs.join(' ').toLowerCase().includes(q)}
+
+function render(){
+  chips();
+  const out=$('#out');
+  if(S.vista==='noticias'){
+    const l=ITEMS.filter(i=>i.relevante!==false&&(!S.pais||i.paises.includes(S.pais))&&(!S.cat||i.categoria===S.cat)&&(!S.soloHot||i.importancia>=4)&&filtroTexto(i.titulo,i.resumen,i.fuente));
+    if(!l.length){out.innerHTML='<div class="empty">Nada por aquí con estos filtros.</div>';return}
+    out.innerHTML=l.slice(0,S.n).map(i=>{
+      const hot=i.importancia>=4;
+      const figs=(i.cifras||[]).slice(0,4).map(c=>`<span class="fig">${esc(c.indicador)}: <b>${(+c.valor).toLocaleString('es-ES')} ${esc(c.unidad)}</b> ${esc(c.periodo)}${c.prevision?' (prev.)':''}</span>`).join('');
+      return `<article class="card ${hot?'hot':''}">
+        <div class="meta">${hot?'<span class="pill hot">Importante</span>':''}${(i.paises_nombres||[]).map(p=>`<span class="pill">${esc(p)}</span>`).join('')}<span>${esc(i.fuente)}</span><span>· ${cuando(i.fecha)}</span></div>
+        <a class="t" href="${esc(i.url||i.link_rss)}" target="_blank" rel="noopener">${esc(i.titulo)}</a>
+        ${i.resumen?`<p class="res">${esc(i.resumen)}</p>`:''}
+        ${figs?`<div class="figs">${figs}</div>`:''}
+      </article>`}).join('')+(l.length>S.n?`<button class="more" id="more">Ver más (${l.length-S.n})</button>`:'');
+  }else{
+    const l=CIFRAS.filter(c=>(!S.pais||c.pais===S.pais)&&(!S.cat||c.categoria===S.cat)&&filtroTexto(c.indicador,c.titulo,c.pais_nombre));
+    if(!l.length){out.innerHTML='<div class="empty">Aún no hay cifras con estos filtros.<br>Se extraen automáticamente de los artículos.</div>';return}
+    out.innerHTML=`<div class="card" style="padding:4px 8px"><table><thead><tr><th>Indicador</th><th>Valor</th><th>Periodo</th></tr></thead><tbody>${
+      l.slice(0,S.n*3).map(c=>`<tr><td>${esc(c.indicador)}<br><small>${esc(c.pais_nombre)} · <a href="${esc(c.url)}" target="_blank" rel="noopener" style="color:inherit">${esc(c.fuente)}</a> · ${cuando(c.fecha)}</small></td><td class="v">${(+c.valor).toLocaleString('es-ES')} ${esc(c.unidad)}</td><td>${esc(c.periodo)}${c.prevision?'<br><small>previsión</small>':''}</td></tr>`).join('')
+    }</tbody></table></div>`;
+  }
+}
+
+document.addEventListener('click',e=>{
+  const t=e.target.closest('button');if(!t)return;
+  if(t.dataset.v){S.vista=t.dataset.v;S.cat='';S.soloHot=false;S.n=40;document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b===t))}
+  else if(t.dataset.p!==undefined){S.pais=t.dataset.p;S.n=40}
+  else if(t.dataset.c!==undefined){if(t.dataset.c==='__hot'){S.soloHot=!S.soloHot;S.cat=''}else{S.cat=t.dataset.c;S.soloHot=false}S.n=40}
+  else if(t.id==='more'){S.n+=40}
+  render();
+});
+$('#q').addEventListener('input',e=>{S.q=e.target.value.trim();render()});
+
+Promise.all(['items','analisis','meta'].map(f=>fetch(`data/${f}.json?`+Date.now()).then(r=>r.ok?r.json():null).catch(()=>null)))
+.then(([i,a,m])=>{ITEMS=i||[];META=m||META;a=a||{};
+  // une el análisis profundo de n8n (resumen, cifras, importancia) con lo recogido por GitHub
+  ITEMS.forEach(it=>{const x=a[it.id];it.cifras=[];if(!x)return;
+    it.resumen=x.resumen;it.importancia=x.imp;it.relevante=x.r;it.cifras=x.cifras||[];
+    (x.paises||[]).forEach(p=>{if(META.paises[p]&&!it.paises.includes(p)){it.paises.push(p);it.paises_nombres.push(META.paises[p])}})});
+  CIFRAS=ITEMS.filter(it=>it.relevante!==false).flatMap(it=>it.cifras.map(c=>({...c,pais_nombre:META.paises[c.pais]||c.pais,fecha:it.fecha,titulo:it.titulo,fuente:it.fuente,url:it.url||it.link_rss})));
+  $('#upd').textContent=m?`Actualizado ${cuando(m.actualizado)} · ${ITEMS.filter(x=>x.relevante!==false).length} noticias · ${CIFRAS.length} cifras`:'Sin datos todavía';
+  render();});
+</script>
+</body>
+</html>

@@ -1,0 +1,416 @@
+{
+  "name": "Radar Golfo – análisis profundo (Gemini)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 20
+            }
+          ]
+        }
+      },
+      "name": "Cada 20 minutos",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ],
+      "id": "173e56fa-9995-4a24-bb03-27cea8fb0e66"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ⚙️ CAMBIA AQUÍ tu usuario de GitHub y, si quieres, el modelo o los límites.\nreturn [{\n  json: {\n    owner: 'TU-USUARIO-DE-GITHUB',\n    repo: 'radar-golfo',\n    rama: 'main',\n    modelo: 'gemini-2.5-flash',   // o el Flash más reciente que veas en aistudio.google.com\n    max_por_ejecucion: 12,        // artículos por ejecución (cuida el límite diario gratuito)\n    dias_retencion: 30,           // días de análisis que se guardan\n  }\n}];\n"
+      },
+      "name": "Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "id": "5f232abf-304c-404e-96e7-be9c2331eb98"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.github.com/repos/{{ $('Config').first().json.owner }}/{{ $('Config').first().json.repo }}/contents/docs/data/items.json?ref={{ $('Config').first().json.rama }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "neverError": false
+            }
+          },
+          "timeout": 30000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github.raw+json"
+            }
+          ]
+        }
+      },
+      "name": "Leer items",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "id": "1aea5215-36ee-48cc-b699-4d90393c643b"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.github.com/repos/{{ $('Config').first().json.owner }}/{{ $('Config').first().json.repo }}/contents/docs/data/analisis.json?ref={{ $('Config').first().json.rama }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github.raw+json"
+            }
+          ]
+        }
+      },
+      "name": "Leer análisis",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        300
+      ],
+      "id": "e81cc2a5-c863-4bba-ae9d-b76078427da7",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.github.com/repos/{{ $('Config').first().json.owner }}/{{ $('Config').first().json.repo }}/contents/docs/data/analisis.json?ref={{ $('Config').first().json.rama }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json",
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github.object+json"
+            }
+          ]
+        }
+      },
+      "name": "Leer sha",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        300
+      ],
+      "id": "bbb8df8d-60fe-452e-8a3b-12f99f1daf4d",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Elige los artículos que aún no tienen análisis profundo.\nconst cfg = $('Config').first().json;\n\nlet items;\ntry {\n  items = JSON.parse($('Leer items').first().json.data);\n} catch (e) {\n  throw new Error('No pude leer items.json del repo. Revisa owner/repo en Config y la credencial de GitHub. ' + e.message);\n}\n\nlet analisis = {};\ntry {\n  const raw = String($('Leer análisis').first().json.data || '');\n  const p = raw.trim().startsWith('{') ? JSON.parse(raw) : {};\n  analisis = p.documentation_url ? {} : p; // 404 de GitHub = aún no existe\n} catch (e) { analisis = {}; }\n\nconst pendientes = items\n  .filter(i => i.relevante !== false && i.url && !i.url.includes('news.google.com') && !analisis[i.id])\n  .sort((a, b) => (b.importancia - a.importancia) || b.fecha.localeCompare(a.fecha))\n  .slice(0, cfg.max_por_ejecucion);\n\nreturn pendientes.map(i => ({ json: { id: i.id, titulo: i.titulo, fuente: i.fuente, url: i.url } }));\n"
+      },
+      "name": "Seleccionar pendientes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ],
+      "id": "6368f1f9-80ce-4524-a51e-0346bb5c48ad"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.url }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "neverError": true
+            }
+          },
+          "timeout": 20000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1000
+            }
+          }
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36"
+            },
+            {
+              "name": "Accept-Language",
+              "value": "en-US,en;q=0.9"
+            }
+          ]
+        }
+      },
+      "name": "Descargar artículo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        300
+      ],
+      "id": "c269734b-b047-48d3-bed1-1431ade34ec7",
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "jsCode": "// Saca el texto del artículo y prepara la petición a Gemini. (Modo: una vez por item)\nconst meta = $('Seleccionar pendientes').item.json;\nlet html = String($input.item.json.data || '');\nlet texto = '';\n\nconst limpiar = s => s\n  .replace(/<[^>]+>/g, ' ')\n  .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')\n  .replace(/&#39;|&rsquo;|&lsquo;|&#8217;|&#8216;/g, \"'\")\n  .replace(/&quot;|&ldquo;|&rdquo;|&#8220;|&#8221;/g, '\"')\n  .replace(/&#(\\d+);/g, (_, n) => String.fromCharCode(+n))\n  .replace(/\\s+/g, ' ').trim();\n\nif (!html.startsWith('%PDF')) {\n  html = html.replace(/<(script|style|noscript|svg|header|footer|nav|aside|form)\\b[\\s\\S]*?<\\/\\1>/gi, ' ');\n  const trozos = [...html.matchAll(/<(p|li|h2|h3|td)\\b[^>]*>([\\s\\S]*?)<\\/\\1>/gi)]\n    .map(m => limpiar(m[2]))\n    .filter(t => t.length > 40);\n  texto = [...new Set(trozos)].join('\\n').slice(0, 12000);\n}\nconst conTexto = texto.length > 300;\n\nconst prompt = `Eres analista de inteligencia económica sobre los países del CCG (SA=Arabia Saudí, AE=EAU, QA=Qatar, KW=Kuwait, OM=Omán, BH=Baréin).\nAnaliza el artículo y devuelve SOLO un objeto JSON con esta forma:\n{\n  \"relevante\": true,\n  \"resumen\": \"2 frases en español, con tus propias palabras\",\n  \"importancia\": 3,\n  \"paises\": [\"SA\"],\n  \"tipo\": \"noticia | informe | regulacion | dato_oficial\",\n  \"cifras\": [\n    {\"indicador\": \"nombre corto en español\", \"categoria\": \"macro | mercados | inversion | sectorial\",\n     \"pais\": \"SA\", \"valor\": 3.1, \"unidad\": \"% | USD bn | USD mn | SAR bn | AED bn | USD/barril | ...\",\n     \"periodo\": \"2027 | T3 2026 | ...\", \"prevision\": true,\n     \"cita\": \"frase LITERAL del texto (máx. 30 palabras) que contiene el número\"}\n  ]\n}\nReglas: importancia 5 = dato o decisión de primer nivel (previsión del FMI, rating, gran decreto, megaproyecto, emisión soberana); 1 = ruido.\nSolo cifras que aparezcan literalmente en el texto; nunca calcules. \"cita\" debe copiarse exacta. Máximo 8 cifras.\n${conTexto ? '' : 'No hay texto completo: resume a partir del título y deja \"cifras\": [].'}\n\nTÍTULO: ${meta.titulo}\nFUENTE: ${meta.fuente}\n\nTEXTO:\n${conTexto ? texto : '(no disponible)'}`;\n\nreturn { json: { ...meta, texto, conTexto, prompt } };\n",
+        "mode": "runOnceForEachItem"
+      },
+      "name": "Extraer texto",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        300
+      ],
+      "id": "2d6e9bb3-f559-4125-8098-6942336e38cf"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $('Config').first().json.modelo }}:generateContent",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json",
+              "neverError": true
+            }
+          },
+          "timeout": 60000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 7000
+            }
+          }
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ role: 'user', parts: [{ text: $json.prompt }] }], generationConfig: { responseMimeType: 'application/json', temperature: 0.1 } }) }}"
+      },
+      "name": "Gemini",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        300
+      ],
+      "id": "742a6fce-b842-4ec9-b120-3da475354776",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Valida las cifras contra el texto original y prepara analisis.json para guardarlo en GitHub.\nconst cfg = $('Config').first().json;\nconst respuestas = $input.all();\nconst metas = $('Extraer texto').all();\n\nlet analisis = {};\ntry {\n  const raw = String($('Leer análisis').first().json.data || '');\n  const p = raw.trim().startsWith('{') ? JSON.parse(raw) : {};\n  analisis = p.documentation_url ? {} : p;\n} catch (e) { analisis = {}; }\n\nconst norm = s => String(s || '').normalize('NFKC').toLowerCase()\n  .replace(/[‘’]/g, \"'\").replace(/[“”]/g, '\"').replace(/\\s+/g, ' ').trim();\nconst digitos = x => String(x).replace(/[^0-9]/g, '');\n\nfunction validar(cifras, texto) {\n  const t = norm(texto);\n  return (Array.isArray(cifras) ? cifras : []).filter(c => {\n    const cita = norm(c.cita);\n    if (cita.length < 8 || !t.includes(cita)) return false;\n    const v = parseFloat(c.valor);\n    if (!isFinite(v)) return false;\n    const num = digitos(String(Math.abs(v)));\n    if (!num || !digitos(cita).includes(num)) return false;\n    c.valor = v;\n    return true;\n  });\n}\n\nlet nuevos = 0, fallos = 0;\nrespuestas.forEach((r, idx) => {\n  const m = metas[idx].json;\n  let out;\n  try {\n    const txt = r.json.candidates[0].content.parts[0].text;\n    out = JSON.parse(txt.match(/\\{[\\s\\S]*\\}/)[0]);\n  } catch (e) { fallos++; return; } // error o límite de Gemini: se reintenta en la próxima ejecución\n  analisis[m.id] = {\n    r: out.relevante !== false,\n    resumen: String(out.resumen || ''),\n    imp: Math.max(1, Math.min(5, parseInt(out.importancia) || 2)),\n    tipo: out.tipo || 'noticia',\n    paises: Array.isArray(out.paises) ? out.paises : [],\n    cifras: m.conTexto ? validar(out.cifras, m.texto) : [],\n    txt: m.conTexto,\n    t: new Date().toISOString(),\n  };\n  nuevos++;\n});\n\nif (nuevos === 0) return []; // nada que guardar\n\n// Solo se guardan los análisis de artículos que siguen en items.json y son recientes\nconst corte = new Date(Date.now() - cfg.dias_retencion * 864e5).toISOString();\nconst vivos = new Set(JSON.parse($('Leer items').first().json.data).filter(i => i.fecha >= corte).map(i => i.id));\nfor (const id of Object.keys(analisis)) if (!vivos.has(id)) delete analisis[id];\n\nconst sha = $('Leer sha').first().json.sha;\nreturn [{\n  json: {\n    nuevos, fallos,\n    body: {\n      message: `análisis n8n: ${nuevos} artículos`,\n      content: Buffer.from(JSON.stringify(analisis)).toString('base64'),\n      branch: cfg.rama,\n      ...(sha ? { sha } : {}),\n    },\n  },\n}];\n"
+      },
+      "name": "Unir y validar",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        300
+      ],
+      "id": "d93ed1ec-2d84-47d7-8ad0-1e3ac428aa68"
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://api.github.com/repos/{{ $('Config').first().json.owner }}/{{ $('Config').first().json.repo }}/contents/docs/data/analisis.json",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json",
+              "neverError": false
+            }
+          },
+          "timeout": 30000
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/vnd.github+json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "name": "Guardar en GitHub",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        300
+      ],
+      "id": "46612a29-d7ee-41ca-9a39-e7ececba8219"
+    }
+  ],
+  "connections": {
+    "Cada 20 minutos": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Leer items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer items": {
+      "main": [
+        [
+          {
+            "node": "Leer análisis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer análisis": {
+      "main": [
+        [
+          {
+            "node": "Leer sha",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Leer sha": {
+      "main": [
+        [
+          {
+            "node": "Seleccionar pendientes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Seleccionar pendientes": {
+      "main": [
+        [
+          {
+            "node": "Descargar artículo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Descargar artículo": {
+      "main": [
+        [
+          {
+            "node": "Extraer texto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extraer texto": {
+      "main": [
+        [
+          {
+            "node": "Gemini",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini": {
+      "main": [
+        [
+          {
+            "node": "Unir y validar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Unir y validar": {
+      "main": [
+        [
+          {
+            "node": "Guardar en GitHub",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Dubai"
+  },
+  "pinData": {},
+  "active": false
+}
