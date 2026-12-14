@@ -252,13 +252,32 @@ def main():
             if it["url"] and ES_OPINION.search(it["url"]):
                 it["opinion"] = True
 
-    # 4. Puntuar titulares nuevos (GitHub Models, gratis); si falla, palabras clave
-    sin_puntuar = [i for i in por_id.values() if not i.get("puntuado")]
-    if not args.sin_red:
-        n = extract.puntuar_titulares(sin_puntuar, temas)
-        print(f"{n} titulares puntuados con IA")
-    for it in sin_puntuar:
-        if not it.get("puntuado"):
+    # 4. IA con Gemini (gratis): 4a clasificar titulares por lotes, 4b leer los artículos importantes
+    ia = cfg.get("ia") or {}
+    rapido = extract.Gemini(ia.get("modelos_rapidos") or ["gemini-flash-lite-latest", "gemini-2.5-flash-lite"])
+    profundo = extract.Gemini(ia.get("modelos_analisis") or ["gemini-flash-latest", "gemini-2.5-flash"])
+    usar_ia = rapido.activo and not args.sin_red
+    if not rapido.activo:
+        print("  ! falta el secret GEMINI_API_KEY: clasifico solo con palabras clave")
+
+    pendientes = [i for i in por_id.values() if not i.get("ia_ok") and i.get("intentos_ia", 0) < 3]
+    pendientes.sort(key=lambda i: i["fecha"], reverse=True)
+    pendientes = pendientes[: ia.get("max_clasificar_por_ejecucion", 300)]
+    cupo_ok = True
+    if usar_ia:
+        for it in pendientes:
+            it["puntuado"] = False
+        try:
+            n = extract.clasificar_titulares(pendientes, rapido, temas)
+            print(f"{n} titulares clasificados con Gemini ({rapido.peticiones} peticiones)")
+        except extract.CupoAgotado as e:
+            cupo_ok = False
+            print("  ! Gemini sin cupo o clave no válida:", e)
+    for it in pendientes:
+        if it.get("puntuado") and usar_ia:
+            it["ia_ok"] = True
+        else:
+            it["intentos_ia"] = it.get("intentos_ia", 0) + (1 if usar_ia else 0)
             extract.puntuar_sin_ia(it)
         for p in it.pop("paises_ia", []):
             if p in nombres and p not in it["paises"]:
@@ -269,6 +288,24 @@ def main():
         if it.pop("opinion_ia", False):
             it["opinion"] = True
         it["puntuado"] = True
+
+    # 4b. Análisis profundo (resumen + cifras) de lo más importante, con tope por cupo diario
+    if usar_ia and cupo_ok:
+        minimo = ia.get("importancia_min_analisis", 3)
+        cand = [i for i in por_id.values()
+                if i.get("relevante", True) and not i.get("analizado") and i.get("url")
+                and (i["importancia"] >= minimo or i.get("fija")) and i["fecha"] >= limite.isoformat()]
+        cand.sort(key=lambda i: (i["importancia"], i["fecha"]), reverse=True)
+        hechos = 0
+        for it in cand[: ia.get("max_analisis_por_ejecucion", 15)]:
+            try:
+                hechos += extract.analizar_articulo(it, profundo)
+            except extract.CupoAgotado as e:
+                print("  ! Gemini sin cupo para análisis:", e)
+                break
+            except Exception as e:  # noqa: BLE001
+                print("  ! error analizando:", e)
+        print(f"{hechos} artículos analizados a fondo ({profundo.peticiones} peticiones)")
 
     # 5. Guardar
     corte = (datetime.now(timezone.utc) - timedelta(days=RETENCION_DIAS)).isoformat()
@@ -283,21 +320,23 @@ def main():
     enviadas = 0
     if not args.sin_alertas:
         hace_24h = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+        hace_12h = (datetime.now(timezone.utc) - timedelta(hours=12)).isoformat()
         recientes = [i["titulo"] for i in items if i.get("alertado") and i.get("visto", "") >= hace_24h]
         for it in items:
             if enviadas >= cfg.get("max_alertas_por_ejecucion", 5):
                 break
             if it.get("opinion") and not cfg.get("alertas_opinion", False):
                 continue
+            if it.get("visto", "") < hace_12h or (rapido.activo and not args.sin_red and not it.get("ia_ok")):
+                continue  # nada de avisos de noticias viejas ni sin clasificar por la IA
             if (it["alertado"] or not it["relevante"] or not it.get("tipo_fuente")
                     or it["importancia"] < cfg.get("umbral_alerta", 4)):
                 continue
             it["alertado"] = True
             if any(parecido(it["titulo"], t) >= 0.6 for t in recientes):
                 continue  # la misma noticia ya llegó desde otro medio
-            if not args.sin_red and not it.get("resumen"):
-                extract.resumir_para_alerta(it)
             it["banderas"] = "".join(banderas.get(p, "") for p in it["paises"])
+            it["temas_nombres"] = [temas.get(t, t) for t in it.get("temas", [])]
             if notify.enviar_alerta(it, dash):
                 enviadas += 1
                 recientes.append(it["titulo"])

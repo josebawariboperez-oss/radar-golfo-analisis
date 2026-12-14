@@ -1,57 +1,112 @@
-"""IA del lado de GitHub (gratis): puntuación rápida de titulares por lotes con GitHub Models.
+"""IA del radar con Gemini (plan gratuito de Google AI Studio).
 
-El análisis profundo (resumen + cifras) lo hace n8n en tu ordenador con Gemini.
-Aquí también vive validar_cifras(), la misma regla que aplica n8n.
+Dos pasos:
+  1. clasificar_titulares(): por lotes de 25 titulares → relevancia, importancia, países, temas,
+     opinión y titular en español. Muy barato en peticiones.
+  2. analizar_articulo(): para las noticias más importantes, lee el texto completo y devuelve
+     un resumen en español y las cifras, que se validan contra el texto con validar_cifras().
+
+La clave va en el secret GEMINI_API_KEY. Si falta o se agota el cupo diario, el radar sigue
+funcionando con palabras clave y lo pendiente se procesa en la siguiente ejecución.
 """
 import json
 import os
 import re
+import time
 import unicodedata
 
 import requests
 
-GH_MODELS_URL = "https://models.github.ai/inference/chat/completions"
-GH_MODEL = os.environ.get("RADAR_GH_MODEL", "openai/gpt-4.1-mini")
+API = "https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent"
+
+
+class CupoAgotado(Exception):
+    pass
+
+
+class Gemini:
+    """Cliente mínimo con pausa entre peticiones (límite gratuito ~10/min) y reintento."""
+
+    def __init__(self, modelos, pausa=6.5, clave=None):
+        self.clave = clave or os.environ.get("GEMINI_API_KEY", "")
+        self.modelos = [m for m in modelos if m]
+        self.pausa = pausa
+        self._ultima = 0.0
+        self.peticiones = 0
+
+    @property
+    def activo(self):
+        return bool(self.clave)
+
+    def json(self, prompt, max_tokens=4096):
+        """Devuelve el JSON que responde el modelo. Lanza CupoAgotado si se acaba el cupo."""
+        for modelo in list(self.modelos):
+            for intento in range(2):
+                espera = self.pausa - (time.time() - self._ultima)
+                if espera > 0:
+                    time.sleep(espera)
+                self._ultima = time.time()
+                self.peticiones += 1
+                r = requests.post(
+                    API.format(m=modelo),
+                    headers={"x-goog-api-key": self.clave, "Content-Type": "application/json"},
+                    json={"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                          "generationConfig": {"responseMimeType": "application/json",
+                                               "temperature": 0.1, "maxOutputTokens": max_tokens}},
+                    timeout=90,
+                )
+                if r.status_code == 404:  # modelo retirado: probar el siguiente de la lista
+                    print(f"  ! modelo {modelo} no disponible, pruebo el siguiente")
+                    self.modelos.remove(modelo)
+                    break
+                if r.status_code == 429:
+                    if intento == 0:
+                        time.sleep(30)
+                        continue
+                    raise CupoAgotado(r.text[:200])
+                if r.status_code == 400 and "API key" in r.text:
+                    raise CupoAgotado("la clave de Gemini no es válida: revisa el secret GEMINI_API_KEY")
+                if r.status_code in (401, 403):
+                    raise CupoAgotado(f"clave no válida ({r.status_code}): revisa el secret GEMINI_API_KEY")
+                r.raise_for_status()
+                partes = r.json()["candidates"][0]["content"]["parts"]
+                return _parse_json("".join(p.get("text", "") for p in partes))
+        raise CupoAgotado("ningún modelo disponible; revisa 'modelos' en config/sources.yaml")
+
+
+# ---------------------------------------------------------------- 1. titulares
 
 PROMPT_TITULARES = """Eres analista de inteligencia económica sobre el CCG (SA=Arabia Saudí, AE=EAU, QA=Qatar, KW=Kuwait, OM=Omán, BH=Baréin).
 Para cada titular (en inglés o árabe) decide:
-- relevante: true si trata de economía, finanzas, mercados, inversión, empresas, regulación, políticas públicas o informes sobre algún país del CCG; false si es deporte, sucesos, farándula, religión o no afecta al CCG.
-- importancia 1-5: 5 = decisión o dato de primer nivel (cambio de previsión del FMI, rating soberano, gran decreto o ley, megaproyecto o contrato > 1.000 M$, emisión soberana grande, cambio de tipos); 3 = noticia económica normal; 1 = ruido. Los artículos de opinión rara vez pasan de 3.
+- relevante: true si trata de economía, finanzas, mercados, inversión, empresas, regulación, políticas públicas o informes que afecten a algún país del CCG; false si es deporte, sucesos, farándula, religión, protocolo sin contenido económico o no afecta al CCG.
+- importancia 1-5: 5 = decisión o dato de primer nivel (previsión del FMI, rating soberano, gran decreto o ley, megaproyecto o contrato > 1.000 M$, emisión soberana grande, cambio de tipos); 3 = noticia económica normal; 1 = ruido. La opinión rara vez pasa de 3.
 - paises: códigos afectados.
 - temas: claves de esta lista que apliquen (puede ser ninguna): {temas}
-- opinion: true si es columna, artículo de opinión, editorial o análisis firmado; false si es noticia.
-- titular_es: el titular traducido al español, breve y claro.
+- opinion: true si es columna, editorial o análisis firmado.
+- titular_es: el titular traducido al español, natural y breve.
 
-Devuelve SOLO JSON: {{"r": [{{"i": 0, "relevante": true, "importancia": 3, "paises": ["SA"], "temas": ["energia"], "opinion": false, "titular_es": "..."}}, ...]}}
+Devuelve SOLO JSON: {{"r": [{{"i": 0, "relevante": true, "importancia": 3, "paises": ["SA"], "temas": ["energia"], "opinion": false, "titular_es": "..."}}]}}
 
 TITULARES:
 {lista}
 """
 
 
-def puntuar_titulares(items, temas=None, token=None, lote=25):
-    """Añade relevante/importancia/paises/temas/opinión/titular_es. Devuelve nº de items puntuados."""
-    token = token or os.environ.get("GITHUB_TOKEN")
-    if not token or not items:
+def clasificar_titulares(items, gemini, temas, lote=25):
+    """Rellena relevante/importancia/paises_ia/temas_ia/opinion_ia/titular_es. Devuelve nº clasificados."""
+    if not gemini.activo or not items:
         return 0
-    lista_temas = ", ".join(f"{k} ({v})" for k, v in (temas or {}).items()) or "(ninguno)"
+    lista_temas = ", ".join(f"{k} ({v})" for k, v in temas.items()) or "(ninguno)"
     hechos = 0
     for k in range(0, len(items), lote):
         grupo = items[k:k + lote]
         lista = "\n".join(f"{i}. {it['titulo']} ({it['fuente']})" for i, it in enumerate(grupo))
         try:
-            r = requests.post(
-                GH_MODELS_URL,
-                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-                json={"model": GH_MODEL, "temperature": 0.1,
-                      "response_format": {"type": "json_object"},
-                      "messages": [{"role": "user", "content": PROMPT_TITULARES.format(lista=lista, temas=lista_temas)}]},
-                timeout=90,
-            )
-            r.raise_for_status()
-            datos = _parse_json(r.json()["choices"][0]["message"]["content"]).get("r", [])
+            datos = gemini.json(PROMPT_TITULARES.format(lista=lista, temas=lista_temas), 6000).get("r", [])
+        except CupoAgotado:
+            raise
         except Exception as e:  # noqa: BLE001
-            print("  ! GitHub Models falló, uso palabras clave:", e)
+            print("  ! fallo al clasificar un lote:", e)
             continue
         for d in datos:
             try:
@@ -72,8 +127,9 @@ def puntuar_titulares(items, temas=None, token=None, lote=25):
 
 PALABRAS_CLAVE = {
     4: ["imf", "world bank", "royal decree", "sovereign", "credit rating", "downgrade", "upgrade",
-        "gdp", "interest rate", "budget"],
-    3: ["inflation", "deficit", "central bank", "pif", "adia", "qia", "mubadala", "aramco", "ipo", "bond"],
+        "gdp", "interest rate", "budget", "صندوق النقد", "مرسوم", "التصنيف الائتماني", "الناتج المحلي"],
+    3: ["inflation", "deficit", "central bank", "pif", "adia", "qia", "mubadala", "aramco", "ipo", "bond",
+        "التضخم", "البنك المركزي", "الميزانية", "طرح"],
 }
 
 
@@ -86,7 +142,70 @@ def puntuar_sin_ia(item):
     item["importancia"] = imp
 
 
-# ---------- validación de cifras (misma lógica que el nodo "Unir y validar" de n8n) ----------
+# ---------------------------------------------------------------- 2. artículo completo
+
+PROMPT_ARTICULO = """Eres analista de inteligencia económica sobre los países del CCG (SA=Arabia Saudí, AE=EAU, QA=Qatar, KW=Kuwait, OM=Omán, BH=Baréin).
+El artículo puede estar en inglés o en árabe. Devuelve SOLO un objeto JSON:
+{{
+  "titular_es": "titular en español, natural y breve",
+  "resumen": "2 frases en español, con tus propias palabras: qué ha pasado y por qué importa",
+  "importancia": 1-5,
+  "cifras": [
+    {{"indicador": "nombre corto en español", "categoria": "macro | mercados | inversion | sectorial",
+      "pais": "SA", "valor": 3.1, "unidad": "% | USD bn | USD mn | SAR bn | AED bn | USD/barril | ...",
+      "periodo": "2027 | T3 2026 | ...", "prevision": true,
+      "cita": "frase LITERAL del texto, en su idioma original (máx. 30 palabras), que contiene el número"}}
+  ]
+}}
+Reglas: solo cifras que aparezcan literalmente en el texto; nunca calcules ni completes. "cita" se copia exacta.
+Máximo 6 cifras, las más útiles para seguir la economía del país. Si no hay, "cifras": [].
+
+TÍTULO: {titulo}
+FUENTE: {fuente}
+
+TEXTO:
+{texto}
+"""
+
+
+def descargar(url):
+    """Devuelve (texto, imagen) del artículo. Vacío si no se puede (muro de pago, bloqueo...)."""
+    if not url:
+        return "", ""
+    try:
+        import trafilatura
+        html = trafilatura.fetch_url(url)
+        if not html:
+            return "", ""
+        texto = trafilatura.extract(html, include_tables=True) or ""
+        meta = trafilatura.extract_metadata(html)
+        imagen = (getattr(meta, "image", None) or "") if meta else ""
+        return texto[:12000], imagen if str(imagen).startswith("http") else ""
+    except Exception:  # noqa: BLE001
+        return "", ""
+
+
+def analizar_articulo(item, gemini):
+    """Añade titular_es, resumen, cifras validadas e imagen. True si se analizó."""
+    texto, imagen = descargar(item.get("url"))
+    if imagen:
+        item["imagen"] = imagen
+    item["analizado"] = True
+    if len(texto) < 300:  # sin texto no se extraen cifras, para no inventarlas
+        item["sin_texto"] = True
+        return False
+    d = gemini.json(PROMPT_ARTICULO.format(titulo=item["titulo"], fuente=item["fuente"], texto=texto), 3000)
+    item["titular_es"] = str(d.get("titular_es") or item.get("titular_es") or "").strip()
+    item["resumen"] = str(d.get("resumen") or "").strip()
+    try:
+        item["importancia"] = max(1, min(5, int(d.get("importancia") or item["importancia"])))
+    except (TypeError, ValueError):
+        pass
+    item["cifras"] = validar_cifras(d.get("cifras"), texto)
+    return True
+
+
+# ---------------------------------------------------------------- validación de cifras
 
 ARABE_A_ASCII = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٫٬", "01234567890123456789.,")
 
@@ -106,6 +225,8 @@ def validar_cifras(cifras, texto):
     t = _norm(texto)
     buenas = []
     for c in cifras or []:
+        if not isinstance(c, dict):
+            continue
         cita = _norm(c.get("cita", ""))
         if len(cita) < 8 or cita not in t:
             continue
@@ -113,7 +234,7 @@ def validar_cifras(cifras, texto):
             v = float(c.get("valor"))
         except (TypeError, ValueError):
             continue
-        num = _digits(("%g" % v).replace("-", ""))
+        num = _digits(f"{abs(v):f}".rstrip("0").rstrip("."))
         if not num or num not in _digits(cita):
             continue
         c["valor"] = v
@@ -125,51 +246,3 @@ def _parse_json(raw: str):
     raw = raw.strip()
     m = re.search(r"\{.*\}", raw, re.S)
     return json.loads(m.group(0) if m else raw)
-
-
-# ---------- resumen para las alertas (solo los pocos artículos que generan notificación) ----------
-
-PROMPT_ALERTA = """Eres analista económico del CCG. A partir del artículo, devuelve SOLO JSON:
-{{"titular_es": "titular traducido al español (el original puede estar en inglés o árabe), claro y breve (máx. 14 palabras)",
-  "resumen": "2 frases en español con lo esencial y, si los hay, los datos clave (cifras, fechas, quién decide)"}}
-No inventes nada que no esté en el texto.
-
-TÍTULO: {titulo}
-FUENTE: {fuente}
-TEXTO:
-{texto}
-"""
-
-
-def texto_articulo(url):
-    if not url:
-        return ""
-    try:
-        import trafilatura
-        html = trafilatura.fetch_url(url)
-        return (trafilatura.extract(html) or "")[:6000] if html else ""
-    except Exception:  # noqa: BLE001
-        return ""
-
-
-def resumir_para_alerta(item, token=None):
-    """Rellena item['titular_es'] e item['resumen'] con GitHub Models. Si falla, deja lo que haya."""
-    token = token or os.environ.get("GITHUB_TOKEN")
-    if not token:
-        return
-    texto = texto_articulo(item.get("url")) or "(solo disponible el titular)"
-    try:
-        r = requests.post(
-            GH_MODELS_URL,
-            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-            json={"model": GH_MODEL, "temperature": 0.2, "response_format": {"type": "json_object"},
-                  "messages": [{"role": "user", "content": PROMPT_ALERTA.format(
-                      titulo=item["titulo"], fuente=item["fuente"], texto=texto)}]},
-            timeout=60,
-        )
-        r.raise_for_status()
-        d = _parse_json(r.json()["choices"][0]["message"]["content"])
-        item["titular_es"] = str(d.get("titular_es", "")).strip() or item.get("titular_es", "")
-        item["resumen"] = str(d.get("resumen", "")).strip()
-    except Exception as e:  # noqa: BLE001
-        print("  ! no se pudo resumir para la alerta:", e)

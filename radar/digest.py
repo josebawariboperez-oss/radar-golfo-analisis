@@ -53,7 +53,7 @@ def cargar_items():
         analisis = {}
     for i in items:
         a = analisis.get(i["id"])
-        i["cifras"] = []
+        i.setdefault("cifras", [])
         if a:
             i.update(resumen=a.get("resumen", ""), importancia=a.get("imp", i["importancia"]),
                      relevante=a.get("r", True), cifras=a.get("cifras", []))
