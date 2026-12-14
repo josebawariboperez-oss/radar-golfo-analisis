@@ -33,7 +33,25 @@ DATA = RAIZ / "docs" / "data"
 CONFIG = RAIZ / "config" / "sources.yaml"
 RETENCION_DIAS = 120
 
-GN = "https://news.google.com/rss/search?q={q}&hl=en-US&gl=US&ceid=US:en"
+GN = {
+    "en": "https://news.google.com/rss/search?q={q}&hl=en-US&gl=US&ceid=US:en",
+    "ar": "https://news.google.com/rss/search?q={q}&hl=ar&gl=AE&ceid=AE:ar",
+}
+
+# Para asignar país cuando la búsqueda es de todo el CCG (si la IA no lo hace)
+PALABRAS_PAIS = {
+    "SA": ["saudi", "riyadh", "jeddah", "neom", "aramco", "سعودي", "سعودية", "الرياض", "المملكة", "جدة", "أرامكو"],
+    "AE": ["uae", "emirates", "dubai", "abu dhabi", "sharjah", "adnoc", "الإمارات", "إمارات", "دبي", "أبوظبي", "الشارقة", "أدنوك"],
+    "QA": ["qatar", "doha", "qatarenergy", "قطر", "الدوحة"],
+    "KW": ["kuwait", "الكويت", "كويتي"],
+    "OM": ["oman", "muscat", "سلطنة عمان", "عماني", "مسقط"],
+    "BH": ["bahrain", "manama", "البحرين", "بحريني", "المنامة"],
+}
+
+
+def detectar_paises(texto):
+    t = texto.lower()
+    return [c for c, ps in PALABRAS_PAIS.items() if any(p in t for p in ps)]
 
 
 def cargar_json(p, defecto):
@@ -49,13 +67,47 @@ def guardar_json(p, obj):
 
 
 def construir_feeds(cfg):
+    """Todas las búsquedas: por país (inglés y árabe), fuentes fijas, temas y opinión."""
     feeds = []
+
+    def add(q, idioma, **meta):
+        feeds.append({"url": GN[idioma].format(q=quote_plus(q)), "idioma": idioma,
+                      "pais": None, "categoria": "noticias", "tema": None, "fija": None, "opinion": False, **meta})
+
     for p in cfg["paises"]:
         for cat, c in cfg["categorias"].items():
-            q = c["plantilla"].format(q=p["q"], bc=p.get("banco_central", ""), ag=p.get("agencia", ""))
-            feeds.append({"url": GN.format(q=quote_plus(q)), "pais": p["codigo"], "categoria": cat})
-    feeds.extend(cfg.get("feeds_directos") or [])
+            add(c["plantilla"].format(q=p["q"], bc=p.get("banco_central", ""), ag=p.get("agencia", "")),
+                "en", pais=p["codigo"], categoria=cat)
+            if c.get("plantilla_ar") and p.get("q_ar"):
+                add(c["plantilla_ar"].format(q_ar=p["q_ar"]), "ar", pais=p["codigo"], categoria=cat)
+
+    for f in cfg.get("fuentes_fijas") or []:
+        sitios = " OR ".join(f"site:{s}" for s in f["sitios"])
+        if len(f["sitios"]) > 1:
+            sitios = f"({sitios})"
+        add(f"{sitios} {cfg['ccg_en']} when:2d", "en", fija=f["nombre"])
+        add(f"{sitios} {cfg['ccg_ar']} when:2d", "ar", fija=f["nombre"])
+        for url in f.get("rss") or []:
+            feeds.append({"url": url, "idioma": "en", "pais": None, "categoria": "noticias",
+                          "tema": None, "fija": f["nombre"], "opinion": False})
+
+    for t in cfg.get("temas") or []:
+        add(f"{cfg['ccg_en']} {t['en']} when:2d", "en", tema=t["clave"])
+        if t.get("ar"):
+            add(f"{cfg['ccg_ar']} {t['ar']} when:2d", "ar", tema=t["clave"])
+
+    op = cfg.get("opinion") or {}
+    if op.get("en"):
+        add(op["en"].format(ccg=cfg["ccg_en"]), "en", categoria="opinion", opinion=True)
+    if op.get("ar"):
+        add(op["ar"].format(ccg=cfg["ccg_ar"]), "ar", categoria="opinion", opinion=True)
+
+    for f in cfg.get("feeds_directos") or []:
+        feeds.append({"idioma": "en", "tema": None, "fija": None, "opinion": False, **f})
     return feeds
+
+
+ES_OPINION = re.compile(r"/(opinion|opinions|op-ed|oped|comment|commentary|columns?|views|blogs?|analysis|مقالات|رأي)/", re.I)
 
 
 def mapa_fuentes(cfg):
@@ -68,6 +120,9 @@ def mapa_fuentes(cfg):
         for d in (p.get("banco_central"), p.get("agencia")):
             if d:
                 m[d.lower()] = "oficiales"
+    for f in cfg.get("fuentes_fijas") or []:
+        for d in f["sitios"]:
+            m.setdefault(d.lower(), "regionales")
     return m
 
 
@@ -87,8 +142,8 @@ def tipo_fuente(dom, mapa):
 
 
 def parecido(a, b):
-    pa = set(re.findall(r"[a-z]{4,}", a.lower()))
-    pb = set(re.findall(r"[a-z]{4,}", b.lower()))
+    pa = set(re.findall(r"[^\W\d_]{4,}", a.lower()))
+    pb = set(re.findall(r"[^\W\d_]{4,}", b.lower()))
     return len(pa & pb) / max(1, min(len(pa), len(pb)))
 
 
@@ -97,7 +152,7 @@ def limpiar_titulo(t):
 
 
 def item_id(titulo, link):
-    clave = re.sub(r"[^a-z0-9]", "", limpiar_titulo(titulo).lower())[:90]
+    clave = re.sub(r"[\W_]", "", limpiar_titulo(titulo).lower())[:90]  # vale también para árabe
     return hashlib.sha1((clave or link).encode()).hexdigest()[:12]
 
 
@@ -133,13 +188,17 @@ def main():
     solo_calidad = cfg.get("solo_fuentes_calidad", True)
     descartadas = 0
     etiquetas = {k: v["etiqueta"] for k, v in cfg["categorias"].items()}
+    etiquetas["opinion"] = "Opinión"
+    temas = {t["clave"]: t["etiqueta"] for t in cfg.get("temas") or []}
+    fijas_dom = {d: f["nombre"] for f in cfg.get("fuentes_fijas") or [] for d in f["sitios"]}
 
     items = cargar_json(DATA / "items.json", [])
     por_id = {i["id"]: i for i in items}
     limite = datetime.now(timezone.utc) - timedelta(days=cfg.get("dias_atras", 3))
     ahora = datetime.now(timezone.utc).isoformat()
 
-    feeds = [{"url": args.feed, "pais": "SA", "categoria": "noticias"}] if args.feed else construir_feeds(cfg)
+    feeds = ([{"url": args.feed, "pais": None, "categoria": "noticias", "idioma": "en", "tema": "energia",
+               "fija": None, "opinion": False}] if args.feed else construir_feeds(cfg))
 
     # 1-2. Entradas nuevas
     nuevos = []
@@ -148,24 +207,31 @@ def main():
         for e in d.entries[: cfg.get("max_por_feed", 15)]:
             titulo = e.get("title", "").strip()
             iid = item_id(titulo, e.get("link", ""))
-            if iid in por_id:
-                if f["pais"] not in por_id[iid]["paises"]:
-                    por_id[iid]["paises"].append(f["pais"])
+            if iid in por_id:  # ya visto en otra búsqueda: suma país, tema y marcas
+                old = por_id[iid]
+                if f["pais"] and f["pais"] not in old["paises"]:
+                    old["paises"].append(f["pais"])
+                if f["tema"] and f["tema"] not in old.setdefault("temas", []):
+                    old["temas"].append(f["tema"])
+                old["opinion"] = old.get("opinion") or f["opinion"]
                 continue
-            if fecha(e) < limite:
+            if fecha(e) < limite and not args.feed:
                 continue
             src = e.get("source") or {}
-            fuente = src.get("title") or ""
             dom = dominio(src.get("href") or e.get("link", ""))
+            fuente = src.get("title") or f.get("fija") or dom
             tipo_f = tipo_fuente(dom, fuentes)
             if solo_calidad and not tipo_f:
                 descartadas += 1
                 continue
             it = {
-                "id": iid, "titulo": limpiar_titulo(titulo), "fuente": fuente,
+                "id": iid, "titulo": limpiar_titulo(titulo), "fuente": fuente, "idioma": f["idioma"],
                 "fecha": fecha(e).isoformat(), "visto": ahora,
                 "link_rss": e.get("link", ""), "url": "",
-                "paises": [f["pais"]], "categoria": f["categoria"],
+                "paises": [f["pais"]] if f["pais"] else detectar_paises(titulo),
+                "categoria": f["categoria"], "temas": [f["tema"]] if f["tema"] else [],
+                "opinion": f["opinion"], "fija": f["fija"] or next((n for d, n in fijas_dom.items()
+                                                                    if dom == d or dom.endswith("." + d)), None),
                 "categoria_etiqueta": etiquetas.get(f["categoria"], f.get("categoria", "")),
                 "dominio": dom, "tipo_fuente": tipo_f,
                 "importancia": 2, "relevante": True, "puntuado": False, "alertado": False,
@@ -173,7 +239,7 @@ def main():
             por_id[iid] = it
             nuevos.append(it)
         if not args.feed:
-            time.sleep(1)
+            time.sleep(1.2)
     print(f"{len(nuevos)} entradas nuevas de {len(feeds)} feeds ({descartadas} descartadas por fuente)")
 
     # 3. URL real (tope por ejecución; lo que quede se resuelve en la siguiente)
@@ -183,11 +249,13 @@ def main():
         for it in sin_url[: cfg.get("max_urls_por_ejecucion", 80)]:
             it["url"] = resolver_url(it["link_rss"])
             it["intentos_url"] = it.get("intentos_url", 0) + 1
+            if it["url"] and ES_OPINION.search(it["url"]):
+                it["opinion"] = True
 
     # 4. Puntuar titulares nuevos (GitHub Models, gratis); si falla, palabras clave
     sin_puntuar = [i for i in por_id.values() if not i.get("puntuado")]
     if not args.sin_red:
-        n = extract.puntuar_titulares(sin_puntuar)
+        n = extract.puntuar_titulares(sin_puntuar, temas)
         print(f"{n} titulares puntuados con IA")
     for it in sin_puntuar:
         if not it.get("puntuado"):
@@ -195,6 +263,11 @@ def main():
         for p in it.pop("paises_ia", []):
             if p in nombres and p not in it["paises"]:
                 it["paises"].append(p)
+        for t in it.pop("temas_ia", []):
+            if t in temas and t not in it.setdefault("temas", []):
+                it["temas"].append(t)
+        if it.pop("opinion_ia", False):
+            it["opinion"] = True
         it["puntuado"] = True
 
     # 5. Guardar
@@ -214,6 +287,8 @@ def main():
         for it in items:
             if enviadas >= cfg.get("max_alertas_por_ejecucion", 5):
                 break
+            if it.get("opinion") and not cfg.get("alertas_opinion", False):
+                continue
             if (it["alertado"] or not it["relevante"] or not it.get("tipo_fuente")
                     or it["importancia"] < cfg.get("umbral_alerta", 4)):
                 continue
@@ -228,7 +303,8 @@ def main():
                 recientes.append(it["titulo"])
 
     guardar_json(DATA / "items.json", items)
-    guardar_json(DATA / "meta.json", {"actualizado": ahora, "paises": nombres, "categorias": etiquetas})
+    guardar_json(DATA / "meta.json", {"actualizado": ahora, "paises": nombres, "categorias": etiquetas,
+                                      "temas": temas, "banderas": banderas})
     print(f"Guardados {len(items)} items, {enviadas} alertas")
 
 

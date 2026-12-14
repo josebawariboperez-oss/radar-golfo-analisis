@@ -35,6 +35,7 @@ Analiza el artículo y devuelve SOLO un objeto JSON con esta forma:
      "cita": "frase LITERAL del texto (máx. 30 palabras) que contiene el número"}
   ]
 }
+El artículo puede estar en inglés o en árabe: el resumen y los indicadores van SIEMPRE en español, pero "cita" se copia en el idioma original, tal cual.
 Reglas: importancia 5 = dato o decisión de primer nivel (previsión del FMI, rating, gran decreto, megaproyecto, emisión soberana); 1 = ruido.
 Solo cifras que aparezcan literalmente en el texto; nunca calcules. "cita" debe copiarse exacta. Máximo 8 cifras.
 ${conTexto ? '' : 'No hay texto completo: resume a partir del título y deja "cifras": [].'}

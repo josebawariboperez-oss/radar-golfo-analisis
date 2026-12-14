@@ -1,28 +1,170 @@
-# Radar Golfo — fuentes
-# Cada país genera varias búsquedas en Google News (una por categoría).
-# {q} = expresión de búsqueda del país, {bc} = web del banco central, {ag} = agencia oficial de noticias.
-# "when:2d" limita a los últimos 2 días; el script descarta lo ya visto.
+# Radar Golfo — configuración
+# Para añadir o quitar fuentes y temas basta con editar este archivo en GitHub (icono del lápiz).
+# Sintaxis de búsqueda de Google News: OR, comillas para frases exactas, site:dominio, when:2d (últimos 2 días).
 
-dias_atras: 3                # ignora noticias más antiguas que esto
-max_por_feed: 20             # entradas como máximo por cada feed y ejecución
-max_urls_por_ejecucion: 80   # tope de enlaces de Google News a resolver por ejecución
-umbral_alerta: 4             # importancia (1-5) a partir de la cual llega una alerta al móvil
+dias_atras: 3                 # ignora noticias más antiguas que esto
+max_por_feed: 20              # entradas como máximo por cada búsqueda y ejecución
+max_urls_por_ejecucion: 100   # tope de enlaces de Google News a resolver por ejecución
+umbral_alerta: 4              # importancia (1-5) a partir de la cual llega una alerta al móvil
 max_alertas_por_ejecucion: 5
+alertas_opinion: false        # true = también avisar de artículos de opinión importantes
 
-# ---------------------------------------------------------------------------
-# FILTRO DE FUENTES
-# true  = solo se guardan noticias de los dominios de la lista de abajo (recomendado)
-# false = se aceptan todas, pero las de fuera de la lista nunca generan alerta
+# Expresiones para "cualquier país del CCG"
+ccg_en: '(Saudi OR UAE OR Emirates OR Qatar OR Kuwait OR Oman OR Bahrain OR GCC OR Gulf)'
+ccg_ar: '(السعودية OR الإمارات OR قطر OR الكويت OR عمان OR البحرين OR الخليج)'
+
+# ===========================================================================
+# 1. FUENTES FIJAS — aparecen siempre: cada una tiene su propia búsqueda
+#    (si una noticia no trata de economía/regulación del CCG, la IA la oculta igualmente)
+#    "rss" (opcional): feed propio del medio, por si Google News no lo cubre bien
+# ===========================================================================
+fuentes_fijas:
+  - nombre: AGBI
+    sitios: [agbi.com]
+    rss: ["https://www.agbi.com/feed/"]      # su propio RSS, además de Google News
+  - nombre: MEED
+    sitios: [meed.com]
+  - nombre: Zawya
+    sitios: [zawya.com]
+  - nombre: Argaam
+    sitios: [argaam.com]
+  - nombre: The National
+    sitios: [thenationalnews.com]
+    rss: ["https://www.thenationalnews.com/arc/outboundfeeds/rss/?outputType=xml"]
+  - nombre: Reuters
+    sitios: [reuters.com]
+  - nombre: Agencias oficiales
+    sitios: [spa.gov.sa, wam.ae, qna.org.qa, kuna.net.kw, omannews.gov.om, bna.bh]
+  - nombre: FMI
+    sitios: [imf.org]
+
+# ===========================================================================
+# 2. TEMAS — cada tema se busca en inglés y en árabe en todo el CCG,
+#    y aparece como filtro en el dashboard
+# ===========================================================================
+temas:
+  - clave: telecom
+    etiqueta: Telecom y digital
+    en: '(telecom OR 5G OR "data center" OR "artificial intelligence" OR digital OR stc OR Ooredoo OR Zain OR "e&")'
+    ar: '(الاتصالات OR "مراكز البيانات" OR "الذكاء الاصطناعي" OR "التحول الرقمي")'
+  - clave: transporte
+    etiqueta: Transporte y logística
+    en: '(aviation OR airline OR airport OR port OR railway OR metro OR logistics OR shipping)'
+    ar: '(الطيران OR المطار OR الموانئ OR "السكك الحديدية" OR "الخدمات اللوجستية" OR النقل)'
+  - clave: gobierno
+    etiqueta: Transformación del gobierno
+    en: '("government transformation" OR "public sector" OR privatization OR "e-government" OR reform OR "Vision 2030")'
+    ar: '("القطاع العام" OR الخصخصة OR "الحكومة الرقمية" OR الإصلاحات OR "رؤية 2030")'
+  - clave: soberanos
+    etiqueta: Fondos soberanos
+    en: '(PIF OR "Public Investment Fund" OR ADIA OR Mubadala OR ADQ OR QIA OR KIA OR "sovereign wealth")'
+    ar: '("صندوق الاستثمارات العامة" OR "جهاز أبوظبي للاستثمار" OR مبادلة OR "جهاز قطر للاستثمار" OR "الهيئة العامة للاستثمار")'
+  - clave: megaproyectos
+    etiqueta: Megaproyectos y contratos
+    en: '(giga-project OR megaproject OR NEOM OR "contract awarded" OR "awards contract" OR tender)'
+    ar: '("ترسية" OR "عقد بقيمة" OR "مشاريع عملاقة" OR نيوم OR مناقصة)'
+  - clave: energia
+    etiqueta: Energía y petróleo
+    en: '(oil OR OPEC OR Aramco OR ADNOC OR LNG OR "natural gas" OR renewables OR hydrogen)'
+    ar: '(النفط OR أوبك OR أرامكو OR أدنوك OR "الغاز الطبيعي" OR "الطاقة المتجددة")'
+  - clave: mercados
+    etiqueta: Mercados de capitales
+    en: '(IPO OR bonds OR sukuk OR Tadawul OR ADX OR DFM OR "stock market" OR listing)'
+    ar: '("طرح عام أولي" OR سندات OR صكوك OR تداول OR "سوق الأسهم" OR إدراج)'
+  - clave: monetaria
+    etiqueta: Política monetaria
+    en: '("interest rate" OR "central bank" OR inflation OR "repo rate" OR liquidity)'
+    ar: '("أسعار الفائدة" OR "البنك المركزي" OR التضخم OR السيولة)'
+  - clave: ied
+    etiqueta: Inversión extranjera
+    en: '("foreign direct investment" OR FDI OR "foreign investors" OR "regional headquarters")'
+    ar: '("الاستثمار الأجنبي المباشر" OR "استثمارات أجنبية" OR "المقرات الإقليمية")'
+  - clave: regulacion_emp
+    etiqueta: Regulación empresarial
+    en: '("companies law" OR "new regulation" OR licensing OR "corporate tax" OR VAT OR "ministerial resolution")'
+    ar: '("نظام الشركات" OR لائحة OR "قرار وزاري" OR ترخيص OR "ضريبة الشركات" OR "ضريبة القيمة المضافة")'
+
+# ===========================================================================
+# 3. OPINIÓN — columnas y análisis en inglés y árabe
+# ===========================================================================
+opinion:
+  en: '{ccg} (opinion OR "op-ed" OR column OR commentary OR analysis) (economy OR investment OR reform OR policy) when:3d'
+  ar: '{ccg} (مقال OR رأي OR تحليل) (الاقتصاد OR الاستثمار OR الإصلاح) when:3d'
+
+# ===========================================================================
+# 4. BÚSQUEDAS POR PAÍS (inglés + árabe)
+# ===========================================================================
+paises:
+  - codigo: SA
+    nombre: Arabia Saudí
+    bandera: "🇸🇦"
+    q: '"Saudi Arabia" OR Saudi OR Riyadh'
+    q_ar: 'السعودية OR الرياض OR المملكة'
+    banco_central: sama.gov.sa
+    agencia: spa.gov.sa
+  - codigo: AE
+    nombre: EAU
+    bandera: "🇦🇪"
+    q: 'UAE OR "United Arab Emirates" OR Dubai OR "Abu Dhabi"'
+    q_ar: 'الإمارات OR دبي OR "أبوظبي"'
+    banco_central: centralbank.ae
+    agencia: wam.ae
+  - codigo: QA
+    nombre: Qatar
+    bandera: "🇶🇦"
+    q: 'Qatar OR Doha'
+    q_ar: 'قطر OR الدوحة'
+    banco_central: qcb.gov.qa
+    agencia: qna.org.qa
+  - codigo: KW
+    nombre: Kuwait
+    bandera: "🇰🇼"
+    q: 'Kuwait'
+    q_ar: 'الكويت'
+    banco_central: cbk.gov.kw
+    agencia: kuna.net.kw
+  - codigo: OM
+    nombre: Omán
+    bandera: "🇴🇲"
+    q: 'Oman OR Muscat'
+    q_ar: 'عمان OR مسقط OR "سلطنة عمان"'
+    banco_central: cbo.gov.om
+    agencia: omannews.gov.om
+  - codigo: BH
+    nombre: Baréin
+    bandera: "🇧🇭"
+    q: 'Bahrain OR Manama'
+    q_ar: 'البحرين OR المنامة'
+    banco_central: cbb.gov.bh
+    agencia: bna.bh
+
+categorias:
+  noticias:
+    etiqueta: Noticias económicas
+    plantilla: '({q}) (economy OR GDP OR inflation OR budget OR bonds OR stocks OR investment OR IPO) when:2d'
+    plantilla_ar: '({q_ar}) (الاقتصاد OR "الناتج المحلي" OR الميزانية OR الاستثمار OR التضخم) when:2d'
+  regulacion:
+    etiqueta: Regulación y políticas
+    plantilla: '({q}) (regulation OR decree OR "new law" OR ministry OR "royal decree" OR "cabinet approves" OR policy) when:2d'
+    plantilla_ar: '({q_ar}) (مرسوم OR "مجلس الوزراء يوافق" OR نظام OR لائحة OR "قرار وزاري") when:2d'
+  oficiales:
+    etiqueta: Fuentes oficiales
+    plantilla: '(site:{ag} OR site:{bc}) (economy OR investment OR decree OR approves OR budget OR agreement) when:3d'
+  organismos:
+    etiqueta: Organismos y ratings
+    plantilla: '({q}) (IMF OR "World Bank" OR "central bank" OR Fitch OR Moody''s OR "S&P Global") when:3d'
+  consultoras:
+    etiqueta: Consultoras y think tanks
+    plantilla: '({q}) (McKinsey OR BCG OR PwC OR "Strategy&" OR Kearney OR "Oliver Wyman" OR "Roland Berger" OR Deloitte OR EY OR KPMG OR "Arthur D. Little" OR "Chatham House" OR "Atlantic Council" OR AGSIW OR Carnegie) (report OR study OR survey OR outlook) when:3d'
+
+# ===========================================================================
+# 5. FILTRO DE CALIDAD — solo se guardan noticias de estos dominios
+#    (las fuentes fijas y los bancos centrales/agencias se añaden solos)
+# ===========================================================================
 solo_fuentes_calidad: true
 
 fuentes:
-  oficiales:        # agencias de noticias estatales, bancos centrales y organismos
-    - spa.gov.sa
-    - wam.ae
-    - qna.org.qa
-    - kuna.net.kw
-    - omannews.gov.om
-    - bna.bh
+  oficiales:
     - imf.org
     - worldbank.org
     - opec.org
@@ -42,7 +184,7 @@ fuentes:
     - semafor.com
     - asharq.com
     - asharqbusiness.com
-  regionales:       # prensa económica del Golfo
+  regionales:
     - agbi.com
     - zawya.com
     - meed.com
@@ -65,8 +207,36 @@ fuentes:
     - timeskuwait.com
     - gdnonline.com
     - newsofbahrain.com
-    - zawya.com
-  analisis:         # consultoras, think tanks y research
+  arabe:            # prensa en árabe
+    - aleqt.com            # Al Eqtisadiah (SA)
+    - aawsat.com           # Asharq Al-Awsat
+    - alarabiya.net
+    - cnbcarabia.com
+    - okaz.com.sa
+    - alriyadh.com
+    - maaal.com
+    - albayan.ae
+    - alkhaleej.ae
+    - alittihad.ae
+    - emaratalyoum.com
+    - al-sharq.com         # Qatar
+    - al-watan.com         # Qatar
+    - raya.com
+    - alqabas.com          # Kuwait
+    - alraimedia.com
+    - aljarida.com
+    - omandaily.om
+    - alroya.om
+    - alwatan.com          # Oman
+    - alayam.com           # Bahrain
+    - akhbar-alkhaleej.com
+    - alwatannews.net
+    - aljazeera.net
+    - skynewsarabia.com
+    - attaqa.net           # Al-Taqa (energía)
+    - forbesmiddleeast.com
+    - euronews.com
+  analisis:
     - mckinsey.com
     - bcg.com
     - pwc.com
@@ -88,61 +258,6 @@ fuentes:
     - cfr.org
     - mufgresearch.com
     - emiratesnbdresearch.com
-
-paises:
-  - codigo: SA
-    nombre: Arabia Saudí
-    bandera: "🇸🇦"
-    q: '"Saudi Arabia" OR Saudi OR Riyadh'
-    banco_central: sama.gov.sa
-    agencia: spa.gov.sa
-  - codigo: AE
-    nombre: EAU
-    bandera: "🇦🇪"
-    q: 'UAE OR "United Arab Emirates" OR Dubai OR "Abu Dhabi"'
-    banco_central: centralbank.ae
-    agencia: wam.ae
-  - codigo: QA
-    nombre: Qatar
-    bandera: "🇶🇦"
-    q: 'Qatar OR Doha'
-    banco_central: qcb.gov.qa
-    agencia: qna.org.qa
-  - codigo: KW
-    nombre: Kuwait
-    bandera: "🇰🇼"
-    q: 'Kuwait'
-    banco_central: cbk.gov.kw
-    agencia: kuna.net.kw
-  - codigo: OM
-    nombre: Omán
-    bandera: "🇴🇲"
-    q: 'Oman OR Muscat'
-    banco_central: cbo.gov.om
-    agencia: omannews.gov.om
-  - codigo: BH
-    nombre: Baréin
-    bandera: "🇧🇭"
-    q: 'Bahrain OR Manama'
-    banco_central: cbb.gov.bh
-    agencia: bna.bh
-
-categorias:
-  noticias:
-    etiqueta: Noticias económicas
-    plantilla: '({q}) (economy OR GDP OR inflation OR budget OR bonds OR stocks OR oil OR investment OR IPO) when:2d'
-  regulacion:
-    etiqueta: Regulación y políticas
-    plantilla: '({q}) (regulation OR decree OR "new law" OR ministry OR "royal decree" OR "cabinet approves" OR policy OR licensing) when:2d'
-  oficiales:
-    etiqueta: Fuentes oficiales
-    plantilla: '(site:{ag} OR site:{bc}) (economy OR investment OR decree OR approves OR budget OR agreement) when:3d'
-  organismos:
-    etiqueta: Organismos y ratings
-    plantilla: '({q}) (IMF OR "World Bank" OR "central bank" OR Fitch OR Moody''s OR "S&P Global") when:3d'
-  consultoras:
-    etiqueta: Consultoras y think tanks
-    plantilla: '({q}) (McKinsey OR BCG OR PwC OR "Strategy&" OR Kearney OR "Oliver Wyman" OR "Roland Berger" OR Deloitte OR EY OR KPMG OR "Arthur D. Little" OR "Chatham House" OR "Atlantic Council" OR AGSIW OR Carnegie) (report OR study OR survey OR outlook) when:3d'
 
 # Feeds RSS directos adicionales (opcional). Ejemplo:
 # feeds_directos:

@@ -10,9 +10,12 @@ try {
   analisis = p.documentation_url ? {} : p;
 } catch (e) { analisis = {}; }
 
-const norm = s => String(s || '').normalize('NFKC').toLowerCase()
+// convierte dígitos árabes (٣٫١) a occidentales (3.1) para poder comparar
+const ascii = s => String(s || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+  .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/٫/g, '.').replace(/٬/g, ',');
+const norm = s => ascii(String(s || '').normalize('NFKC')).toLowerCase()
   .replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim();
-const digitos = x => String(x).replace(/[^0-9]/g, '');
+const digitos = x => ascii(String(x)).replace(/[^0-9]/g, '');
 
 function validar(cifras, texto) {
   const t = norm(texto);

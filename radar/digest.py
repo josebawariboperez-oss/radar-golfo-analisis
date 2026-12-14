@@ -28,8 +28,11 @@ def construir_html(items, dashboard_url=""):
             url = i.get("url") or i.get("link_rss")
             partes.append(
                 f"<p style='margin:10px 0'>{estrella}<a href='{html.escape(url)}' style='color:#0a58ca;font-weight:600;text-decoration:none'>"
-                f"{html.escape(i['titulo'])}</a><br><span style='color:#777;font-size:12px'>{html.escape(i['fuente'])} · "
-                f"{html.escape(i['categoria_etiqueta'])}</span>"
+                f"{html.escape(i.get('titular_es') or i['titulo'])}</a>"
+                + (f"<br><span style='color:#999;font-size:12px' dir='auto'>{html.escape(i['titulo'])}</span>"
+                   if i.get('titular_es') and i['titular_es'] != i['titulo'] else "")
+                + f"<br><span style='color:#777;font-size:12px'>{html.escape(i['fuente'])} · "
+                f"{'Opinión' if i.get('opinion') else html.escape(i['categoria_etiqueta'])}</span>"
                 + (f"<br><span style='font-size:14px'>{html.escape(i['resumen'])}</span>" if i.get("resumen") else ""))
             for c in i.get("cifras", [])[:4]:
                 prev = " (prev.)" if c.get("prevision") else ""

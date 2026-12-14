@@ -42,6 +42,12 @@ th{font-size:11.5px;color:var(--mute);text-transform:uppercase;letter-spacing:.3
 td.v{font-weight:700;color:var(--acc);white-space:nowrap}
 td small{color:var(--mute)}
 .empty{text-align:center;color:var(--mute);padding:40px 10px}
+.orig{font-size:12.5px;color:var(--mute);margin:-2px 0 4px}
+.orig[dir=rtl]{font-family:"Noto Naskh Arabic","Geeza Pro",Tahoma,sans-serif;font-size:14px;text-align:right}
+.tg{font-size:11px;color:var(--mute);border:1px solid var(--line);border-radius:6px;padding:0 6px}
+.pill.op{background:#ede9fe;color:#6d28d9}
+.pill.fx{background:#fef3c7;color:#92400e}
+@media (prefers-color-scheme:dark){.pill.op{background:#2e2650;color:#c4b5fd}.pill.fx{background:#3a2f12;color:#fcd34d}}
 .more{display:block;margin:6px auto 20px;padding:9px 18px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
 </style>
 </head>
@@ -54,43 +60,56 @@ td small{color:var(--mute)}
     <button class="tab" data-v="cifras">Cifras</button>
   </div>
   <div class="chips" id="paises"></div>
+  <div class="chips" id="tipos"></div>
   <div class="chips" id="cats"></div>
   <input type="search" id="q" placeholder="Buscar (p. ej. PIB, Aramco, IMF)…">
 </header>
 <main id="out"></main>
 <script>
-const S={vista:'noticias',pais:'',cat:'',q:'',soloHot:false,n:40};
-let ITEMS=[],CIFRAS=[],META={paises:{},categorias:{}};
+const S={vista:'noticias',pais:'',cat:'',tema:'',q:'',hot:false,op:false,fija:false,ar:false,n:40};
+let ITEMS=[],CIFRAS=[],META={paises:{},categorias:{},temas:{}};
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const cuando=iso=>{const d=(Date.now()-new Date(iso))/36e5;if(d<1)return'hace '+Math.max(1,Math.round(d*60))+' min';if(d<24)return'hace '+Math.round(d)+' h';return new Date(iso).toLocaleDateString('es-ES',{day:'numeric',month:'short'})};
 const CATF={macro:'Macro',mercados:'Mercados',inversion:'Inversión',sectorial:'Sectorial'};
+const chip=(on,attr,val,txt)=>`<button class="chip ${on?'on':''}" ${attr}="${val}">${esc(txt)}</button>`;
 
 function chips(){
-  const p=[['','Todos'],...Object.entries(META.paises)];
-  $('#paises').innerHTML=p.map(([k,v])=>`<button class="chip ${S.pais===k?'on':''}" data-p="${k}">${esc(v)}</button>`).join('');
-  const c=S.vista==='noticias'
-    ? [['','Todo'],['__hot','🔴 Importante'],...Object.entries(META.categorias)]
-    : [['','Todas'],...Object.entries(CATF)];
-  $('#cats').innerHTML=c.map(([k,v])=>`<button class="chip ${(k==='__hot'?S.soloHot:S.cat===k&&!(k===''&&S.soloHot))?'on':''}" data-c="${k}">${esc(v)}</button>`).join('');
+  $('#paises').innerHTML=[['','Todos los países'],...Object.entries(META.paises)].map(([k,v])=>chip(S.pais===k,'data-p',k,v)).join('');
+  if(S.vista==='noticias'){
+    $('#tipos').style.display='';
+    $('#tipos').innerHTML=[['hot','🔴 Importante'],['fija','⭐ Mis fuentes'],['op','🗣️ Opinión'],['ar','🌐 En árabe']].map(([k,v])=>chip(S[k],'data-t',k,v)).join('');
+    $('#cats').innerHTML=[['','Todos los temas'],...Object.entries(META.temas||{})].map(([k,v])=>chip(S.tema===k,'data-tema',k,v)).join('');
+  }else{
+    $('#tipos').style.display='none';
+    $('#cats').innerHTML=[['','Todas'],...Object.entries(CATF)].map(([k,v])=>chip(S.cat===k,'data-c',k,v)).join('');
+  }
 }
 function filtroTexto(...xs){if(!S.q)return true;const q=S.q.toLowerCase();return xs.join(' ').toLowerCase().includes(q)}
+
+function tarjeta(i){
+  const hot=i.importancia>=4, es=i.titular_es&&i.titular_es!==i.titulo;
+  const figs=(i.cifras||[]).slice(0,4).map(c=>`<span class="fig">${esc(c.indicador)}: <b>${(+c.valor).toLocaleString('es-ES')} ${esc(c.unidad)}</b> ${esc(c.periodo)}${c.prevision?' (prev.)':''}</span>`).join('');
+  const temas=(i.temas||[]).map(t=>`<span class="tg">${esc((META.temas||{})[t]||t)}</span>`).join(' ');
+  return `<article class="card ${hot?'hot':''}">
+    <div class="meta">${hot?'<span class="pill hot">Importante</span>':''}${i.opinion?'<span class="pill op">Opinión</span>':''}${i.fija?`<span class="pill fx">⭐ ${esc(i.fija)}</span>`:''}${(i.paises_nombres||[]).map(p=>`<span class="pill">${esc(p)}</span>`).join('')}<span>${esc(i.fuente)}</span><span>· ${cuando(i.fecha)}</span></div>
+    <a class="t" dir="auto" href="${esc(i.url||i.link_rss)}" target="_blank" rel="noopener">${esc(es?i.titular_es:i.titulo)}</a>
+    ${es?`<div class="orig" ${i.idioma==='ar'?'dir="rtl" lang="ar"':''}>${esc(i.titulo)}</div>`:''}
+    ${i.resumen?`<p class="res">${esc(i.resumen)}</p>`:''}
+    ${figs?`<div class="figs">${figs}</div>`:''}
+    ${temas?`<div class="meta" style="margin-top:7px">${temas}</div>`:''}
+  </article>`;
+}
 
 function render(){
   chips();
   const out=$('#out');
   if(S.vista==='noticias'){
-    const l=ITEMS.filter(i=>i.relevante!==false&&(!S.pais||i.paises.includes(S.pais))&&(!S.cat||i.categoria===S.cat)&&(!S.soloHot||i.importancia>=4)&&filtroTexto(i.titulo,i.resumen,i.fuente));
+    const l=ITEMS.filter(i=>i.relevante!==false&&(!S.pais||i.paises.includes(S.pais))&&(!S.tema||(i.temas||[]).includes(S.tema))
+      &&(!S.hot||i.importancia>=4)&&(!S.op||i.opinion)&&(!S.fija||i.fija)&&(!S.ar||i.idioma==='ar')
+      &&filtroTexto(i.titulo,i.titular_es,i.resumen,i.fuente));
     if(!l.length){out.innerHTML='<div class="empty">Nada por aquí con estos filtros.</div>';return}
-    out.innerHTML=l.slice(0,S.n).map(i=>{
-      const hot=i.importancia>=4;
-      const figs=(i.cifras||[]).slice(0,4).map(c=>`<span class="fig">${esc(c.indicador)}: <b>${(+c.valor).toLocaleString('es-ES')} ${esc(c.unidad)}</b> ${esc(c.periodo)}${c.prevision?' (prev.)':''}</span>`).join('');
-      return `<article class="card ${hot?'hot':''}">
-        <div class="meta">${hot?'<span class="pill hot">Importante</span>':''}${(i.paises_nombres||[]).map(p=>`<span class="pill">${esc(p)}</span>`).join('')}<span>${esc(i.fuente)}</span><span>· ${cuando(i.fecha)}</span></div>
-        <a class="t" href="${esc(i.url||i.link_rss)}" target="_blank" rel="noopener">${esc(i.titulo)}</a>
-        ${i.resumen?`<p class="res">${esc(i.resumen)}</p>`:''}
-        ${figs?`<div class="figs">${figs}</div>`:''}
-      </article>`}).join('')+(l.length>S.n?`<button class="more" id="more">Ver más (${l.length-S.n})</button>`:'');
+    out.innerHTML=l.slice(0,S.n).map(tarjeta).join('')+(l.length>S.n?`<button class="more" id="more">Ver más (${l.length-S.n})</button>`:'');
   }else{
     const l=CIFRAS.filter(c=>(!S.pais||c.pais===S.pais)&&(!S.cat||c.categoria===S.cat)&&filtroTexto(c.indicador,c.titulo,c.pais_nombre));
     if(!l.length){out.innerHTML='<div class="empty">Aún no hay cifras con estos filtros.<br>Se extraen automáticamente de los artículos.</div>';return}
@@ -102,10 +121,14 @@ function render(){
 
 document.addEventListener('click',e=>{
   const t=e.target.closest('button');if(!t)return;
-  if(t.dataset.v){S.vista=t.dataset.v;S.cat='';S.soloHot=false;S.n=40;document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b===t))}
-  else if(t.dataset.p!==undefined){S.pais=t.dataset.p;S.n=40}
-  else if(t.dataset.c!==undefined){if(t.dataset.c==='__hot'){S.soloHot=!S.soloHot;S.cat=''}else{S.cat=t.dataset.c;S.soloHot=false}S.n=40}
-  else if(t.id==='more'){S.n+=40}
+  const d=t.dataset;
+  if(d.v){S.vista=d.v;S.cat='';S.n=40;document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('on',b===t))}
+  else if(d.p!==undefined){S.pais=d.p}
+  else if(d.t){S[d.t]=!S[d.t]}
+  else if(d.tema!==undefined){S.tema=d.tema}
+  else if(d.c!==undefined){S.cat=d.c}
+  else if(t.id==='more'){S.n+=40;render();return}
+  S.n=40;
   render();
 });
 $('#q').addEventListener('input',e=>{S.q=e.target.value.trim();render()});
@@ -116,7 +139,7 @@ Promise.all(['items','analisis','meta'].map(f=>fetch(`data/${f}.json?`+Date.now(
   ITEMS.forEach(it=>{const x=a[it.id];it.cifras=[];if(!x)return;
     it.resumen=x.resumen;it.importancia=x.imp;it.relevante=x.r;it.cifras=x.cifras||[];
     (x.paises||[]).forEach(p=>{if(META.paises[p]&&!it.paises.includes(p)){it.paises.push(p);it.paises_nombres.push(META.paises[p])}})});
-  CIFRAS=ITEMS.filter(it=>it.relevante!==false).flatMap(it=>it.cifras.map(c=>({...c,pais_nombre:META.paises[c.pais]||c.pais,fecha:it.fecha,titulo:it.titulo,fuente:it.fuente,url:it.url||it.link_rss})));
+  CIFRAS=ITEMS.filter(it=>it.relevante!==false).flatMap(it=>it.cifras.map(c=>({...c,pais_nombre:META.paises[c.pais]||c.pais,fecha:it.fecha,titulo:it.titular_es||it.titulo,fuente:it.fuente,url:it.url||it.link_rss})));
   $('#upd').textContent=m?`Actualizado ${cuando(m.actualizado)} · ${ITEMS.filter(x=>x.relevante!==false).length} noticias · ${CIFRAS.length} cifras`:'Sin datos todavía';
   render();});
 </script>
