@@ -257,6 +257,7 @@ def main():
     if not rapido.activo:
         print("  ! falta el secret GEMINI_API_KEY: clasifico solo con palabras clave")
 
+    diag = {"nuevas": len(nuevos)}
     pendientes = [i for i in por_id.values() if not i.get("ia_ok") and i.get("intentos_ia", 0) < 3]
     pendientes.sort(key=lambda i: i["fecha"], reverse=True)
     pendientes = pendientes[: ia.get("max_clasificar_por_ejecucion", 300)]
@@ -266,6 +267,7 @@ def main():
             it["puntuado"] = False
         try:
             n = extract.clasificar_titulares(pendientes, rapido, temas)
+            diag["clasificados"] = n
             print(f"{n} titulares clasificados con Gemini ({rapido.peticiones} peticiones)")
         except extract.CupoAgotado as e:
             cupo_ok = False
@@ -295,10 +297,12 @@ def main():
                 and (i["importancia"] >= minimo or i.get("fija")) and i["fecha"] >= limite.isoformat()]
         cand.sort(key=lambda i: (i["importancia"], i["fecha"]), reverse=True)
         hechos = 0
+        diag["enlaces_ok"] = diag["enlaces_fallidos"] = 0
         for it in cand[: ia.get("max_analisis_por_ejecucion", 15)]:
             if not it.get("url"):
                 it["url"] = resolver_url(it["link_rss"])
                 it["intentos_url"] = it.get("intentos_url", 0) + 1
+                diag["enlaces_ok" if it["url"] else "enlaces_fallidos"] += 1
                 if it["url"] and ES_OPINION.search(it["url"]):
                     it["opinion"] = True
             try:
@@ -312,6 +316,9 @@ def main():
             except Exception as e:  # noqa: BLE001
                 print("  ! error analizando:", e)
         print(f"{hechos} artículos analizados a fondo ({profundo.peticiones} peticiones)")
+        diag["analizados"] = hechos
+        diag["candidatos"] = len(cand)
+    diag["errores_ia"] = rapido.errores + profundo.errores
 
     # 5. Guardar
     corte = (datetime.now(timezone.utc) - timedelta(days=RETENCION_DIAS)).isoformat()
@@ -353,6 +360,31 @@ def main():
     guardar_json(DATA / "meta.json", {"actualizado": ahora, "paises": nombres, "categorias": etiquetas,
                                       "temas": temas, "banderas": banderas})
     print(f"Guardados {len(items)} items, {enviadas} alertas")
+    diag["alertas"] = enviadas
+    resumen_ejecucion(diag, items)
+
+
+def resumen_ejecucion(diag, items):
+    """Escribe un resumen legible en la página de la ejecución de GitHub Actions."""
+    rel = [i for i in items if i.get("relevante", True)]
+    lineas = [
+        "## Radar Golfo · resumen de la ejecución",
+        f"- Noticias nuevas: **{diag.get('nuevas', 0)}** · titulares clasificados por Gemini: **{diag.get('clasificados', 0)}**",
+        f"- Artículos leídos a fondo: **{diag.get('analizados', 0)}** de {diag.get('candidatos', 0)} pendientes "
+        f"(enlaces reales conseguidos: {diag.get('enlaces_ok', 0)}, fallidos: {diag.get('enlaces_fallidos', 0)})",
+        f"- Alertas enviadas: **{diag.get('alertas', 0)}**",
+        f"- Total guardado: {len(rel)} noticias relevantes · {sum(bool(i.get('resumen')) for i in rel)} con resumen · "
+        f"{sum(len(i.get('cifras') or []) for i in rel)} cifras",
+    ]
+    if diag.get("errores_ia"):
+        lineas.append("\n### Avisos de Gemini")
+        lineas += [f"- `{e[:300]}`" for e in diag["errores_ia"]]
+    texto = "\n".join(lineas)
+    print(texto)
+    destino = os.environ.get("GITHUB_STEP_SUMMARY")
+    if destino:
+        with open(destino, "a", encoding="utf-8") as f:
+            f.write(texto + "\n")
 
 
 if __name__ == "__main__":

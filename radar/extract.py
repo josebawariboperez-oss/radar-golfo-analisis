@@ -33,15 +33,18 @@ class Gemini:
         self.pausa = pausa
         self._ultima = 0.0
         self.peticiones = 0
+        self.errores = []
 
     @property
     def activo(self):
         return bool(self.clave)
 
     def json(self, prompt, max_tokens=4096, buscar=False):
-        """Devuelve el JSON que responde el modelo. Lanza CupoAgotado si se acaba el cupo.
+        """Devuelve el JSON que responde el modelo. Si un modelo falla (retirado, sin cupo,
+        no admite búsqueda...) prueba el siguiente de la lista; CupoAgotado solo si fallan todos.
         buscar=True deja que Gemini consulte Google (para noticias cuyo enlace no se pudo abrir)."""
         for modelo in list(self.modelos):
+            motivo = None
             for intento in range(4):
                 espera = self.pausa - (time.time() - self._ultima)
                 if espera > 0:
@@ -54,27 +57,26 @@ class Gemini:
                     json=self._cuerpo(prompt, max_tokens, buscar),
                     timeout=90,
                 )
-                if r.status_code == 404:  # modelo retirado: probar el siguiente de la lista
-                    print(f"  ! modelo {modelo} no disponible, pruebo el siguiente")
-                    self.modelos.remove(modelo)
-                    break
-                if r.status_code == 429:
-                    # límite por minuto: esperar lo que pida Google y reintentar
-                    # límite por día: no hay nada que hacer hasta mañana
-                    if "PerDay" in r.text or "per day" in r.text.lower() or intento == 3:
-                        raise CupoAgotado(f"{modelo}: cupo agotado ({r.text[:160]})")
-                    m = re.search(r'"retryDelay":\s*"(\d+)', r.text)
-                    time.sleep((int(m.group(1)) if m else 60) + 3)
-                    continue
+                if r.status_code == 200:
+                    try:
+                        partes = r.json()["candidates"][0]["content"]["parts"]
+                        return _parse_json("".join(p.get("text", "") for p in partes))
+                    except (KeyError, IndexError, ValueError) as e:
+                        raise ValueError(f"respuesta no válida de {modelo}: {e}") from e
                 if r.status_code == 400 and "API key" in r.text:
                     raise CupoAgotado("la clave de Gemini no es válida: revisa el secret GEMINI_API_KEY")
-                if r.status_code in (401, 403):
-                    raise CupoAgotado(f"clave no válida ({r.status_code}): revisa el secret GEMINI_API_KEY")
-                r.raise_for_status()
-                partes = r.json()["candidates"][0]["content"]["parts"]
-                return _parse_json("".join(p.get("text", "") for p in partes))
-        raise CupoAgotado("ningún modelo disponible; revisa 'modelos' en config/sources.yaml")
-
+                if r.status_code == 429 and not ("PerDay" in r.text or "per day" in r.text.lower()
+                                                 or "limit: 0" in r.text) and intento < 3:
+                    m = re.search(r'"retryDelay":\s*"(\d+)', r.text)
+                    time.sleep((int(m.group(1)) if m else 60) + 3)
+                    continue  # límite por minuto: esperar y reintentar
+                motivo = f"HTTP {r.status_code}: {r.text[:180]}"
+                break
+            # este modelo no sirve ahora (retirado, sin cupo diario, no admite la petición): siguiente
+            self.errores.append(f"{modelo} → {motivo}")
+            print(f"  ! {modelo} no disponible ({motivo}); pruebo el siguiente")
+            self.modelos.remove(modelo)
+        raise CupoAgotado("ningún modelo disponible: " + " | ".join(self.errores[-3:]))
 
     @staticmethod
     def _cuerpo(prompt, max_tokens, buscar):
