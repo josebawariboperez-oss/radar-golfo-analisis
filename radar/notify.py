@@ -38,11 +38,14 @@ def enlace(item):
 
 # ------------------------------------------------------------------ Telegram
 
+LRM = "\u200e"  # marca invisible: fuerza izquierda-a-derecha en líneas con nombres en árabe
+
+
 def telegram_html(item):
     e = html.escape
     titular = item.get("titular_es") or item["titulo"]
     partes = [f"<b>{e(item.get('banderas', ''))} {e(titular)}</b>".replace("<b> ", "<b>"),
-              f"📰 {e(item.get('fuente') or item.get('dominio', ''))} · {fecha_corta(item['fecha'])}"]
+              f"{LRM}🕒 {fecha_corta(item['fecha'])} · 📰 {LRM}{e(item.get('fuente') or item.get('dominio', ''))}{LRM}"]
     if item.get("resumen"):
         partes.append(f"\n{e(item['resumen'])}")
     cifras = item.get("cifras") or []
@@ -53,9 +56,9 @@ def telegram_html(item):
             partes.append(f"📊 {e(c['indicador'])}: <b>{e(num(c))}</b> {e(str(c.get('periodo', '')))}{prev}")
     pie = " · ".join(x for x in [", ".join(item.get("temas_nombres") or []),
                                  TIPO.get(item.get("tipo_fuente"), ""), estrellas(item.get("importancia"))] if x)
-    partes.append(f"\n🏷 {e(pie)}")
     if item.get("titular_es") and item["titular_es"] != item["titulo"]:
-        partes.append(f"<i>{e(item['titulo'])}</i>")
+        partes.append(f"\n<i>{e(item['titulo'])}</i>")
+    partes.append(f"\n{LRM}🏷 {e(pie)}")
     return "\n".join(partes)
 
 

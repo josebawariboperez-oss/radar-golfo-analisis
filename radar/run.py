@@ -335,6 +335,8 @@ def main():
                 continue
             if it.get("visto", "") < hace_12h or (rapido.activo and not args.sin_red and not it.get("ia_ok")):
                 continue  # nada de avisos de noticias viejas ni sin clasificar por la IA
+            if usar_ia and not it.get("analizado"):
+                continue  # esperar a que se lea a fondo (resumen y foto); se avisa en la próxima ejecución
             if (it["alertado"] or not it["relevante"] or not it.get("tipo_fuente")
                     or it["importancia"] < cfg.get("umbral_alerta", 4)):
                 continue
